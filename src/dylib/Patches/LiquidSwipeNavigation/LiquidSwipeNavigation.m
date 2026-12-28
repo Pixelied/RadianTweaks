@@ -1,0 +1,67 @@
+#import "StdPatch/StdPatch.h"
+#import "RadianTweaks-Swift.h"
+#import <objc/runtime.h>
+
+static RTPatch *sPatch;
+
+// Radian sets the indicator's frame after updating its presentation, even for the last
+// sample of a cancelled swipe. Leave that entire sequence running behind our mask.
+static void (*sFrame)(NSView *, SEL, NSRect);
+static void Frame(NSView *view, SEL cmd, NSRect frame) {
+    sFrame(view, cmd, frame);
+    if (sPatch->on) [RTLiquidSwipe update:view];
+}
+
+static void (*sHidden)(NSView *, SEL, BOOL);
+static void Hidden(NSView *view, SEL cmd, BOOL hidden) {
+    sHidden(view, cmd, hidden);
+    if (hidden && sPatch->on) [RTLiquidSwipe restore:view];
+}
+
+static void (*sMoved)(NSView *, SEL);
+static void Moved(NSView *view, SEL cmd) {
+    sMoved(view, cmd);
+    if (!view.window && sPatch->on) [RTLiquidSwipe restore:view];
+}
+
+static BOOL Available(void) {
+    return class_getInstanceVariable(RTClass(RTRadianNotices), "swipeState") != NULL;
+}
+
+static void Install(RTPatch *patch) {
+    sPatch = patch;
+    sFrame = (void *)RTHook(RTRadianHistorySwipe, @selector(setFrame:), (IMP)Frame);
+    sHidden = (void *)RTHook(RTRadianHistorySwipe, @selector(setHidden:), (IMP)Hidden);
+    sMoved = (void *)RTHook(RTRadianHistorySwipe, @selector(viewDidMoveToWindow), (IMP)Moved);
+}
+
+static void Apply(RTPatch *patch) {
+    for (NSView *view in RTViews(RTRadianHistorySwipe)) {
+        if (patch->on) [RTLiquidSwipe update:view];
+        else [RTLiquidSwipe restore:view];
+    }
+}
+
+static NSString *Verify(RTPatch *patch) {
+    for (NSView *view in RTViews(RTRadianHistorySwipe)) {
+        if (![view.superview isKindOfClass:RTClass(RTRadianNotices)]) return @"the history indicator moved";
+        if (![RTLiquidSwipe verify:view enabled:patch->on]) return @"the history indicator didn’t return to its original state";
+    }
+    return nil;
+}
+
+RT_PATCH(LiquidSwipeNavigation) {
+    .key = @"liquidSwipeNavigation",
+    .order = 115,
+    .title = @"Liquid Swipe Navigation",
+    .detail = @"Back and forward gestures pull a glass arrow out of your space’s border.",
+    .section = @"Websites",
+    .color = RTColorBlue,
+    .glyph = @"<path opacity='0.55' d='M8 7C8 14 14 14 19 12A11 11 0 1 1 19 32C14 30 8 30 8 37'/>"
+              "<path d='M26 16L20 22L26 28'/>",
+    .classes = RTClasses(RTRadianHistorySwipe, RTRadianNotices, RTRadianPane, RTRadianPaneBorder),
+    .available = Available,
+    .install = Install,
+    .apply = Apply,
+    .verify = Verify,
+};

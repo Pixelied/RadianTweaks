@@ -22,6 +22,12 @@ macOS can stop you at two points:
 
 To remove everything, choose **Remove** at the bottom of the Tweaks page.
 
+## Liquid Swipe Navigation
+
+Turn this on in **Settings > Tweaks > Websites** to pull a glass arrow out of the edge of the page when you swipe back or forward. When the arrow comes free, let go to navigate. Slide back to cancel.
+
+Radian still decides when a swipe counts. The arrow uses the space behind the page, so it follows the color of the window. You get Radian’s usual animation with Reduce Motion on, in Quick Windows, and in panes where the tweak can’t find the frame.
+
 ## Passkeys
 
 Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. With **Passkeys** on, a small Safari window asks for them instead, with your passkeys from Apple Passwords. If Safari wasn't open, it closes again afterwards.
