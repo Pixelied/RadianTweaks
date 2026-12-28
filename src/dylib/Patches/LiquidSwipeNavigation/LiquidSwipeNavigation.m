@@ -59,7 +59,7 @@ RT_PATCH(LiquidSwipeNavigation) {
     .color = RTColorBlue,
     .glyph = @"<path opacity='0.55' d='M8 7C8 14 14 14 19 12A11 11 0 1 1 19 32C14 30 8 30 8 37'/>"
               "<path d='M26 16L20 22L26 28'/>",
-    .classes = RTClasses(RTRadianHistorySwipe, RTRadianNotices, RTRadianPane, RTRadianPaneBorder),
+    .classes = RTClasses(RTRadianHistorySwipe, RTRadianNotices, RTRadianPane, RTRadianPaneBorder, RTRadianFrame, RTRadianMaterial),
     .available = Available,
     .install = Install,
     .apply = Apply,

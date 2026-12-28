@@ -31,7 +31,8 @@ private struct Swipe {
     private weak var pane: NSView?
     private weak var border: NSView?
     private weak var indicator: NSView?
-    private let cover = CALayer()
+    private let cover = CALayer(), backing = CALayer()
+    private weak var material: NSView?
     private let pageMask = CAShapeLayer(), borderMask = CAShapeLayer()
     private let surface = CALayer(), rim = CAShapeLayer(), arrow = CAShapeLayer()
     private let sheen = CAGradientLayer(), lens = CAShapeLayer()
@@ -64,6 +65,7 @@ private struct Swipe {
         if view.layer?.mask === drop.cover { view.layer?.mask = nil }
         if drop.pane?.layer?.mask === drop.pageMask { drop.pane?.layer?.mask = nil }
         if drop.border?.layer?.mask === drop.borderMask { drop.border?.layer?.mask = nil }
+        drop.backing.removeFromSuperlayer()
         drop.surface.removeFromSuperlayer()
         objc_setAssociatedObject(view, &key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
@@ -82,7 +84,18 @@ private struct Swipe {
         swipe = sample
         super.init()
 
-        // Reveal the *actual* space behind the page. Both masks use the same contour,
+        // Radian cuts the page out of its backdrop too. Extend just this patch of
+        // material under the opening without replacing the browser's own mask.
+        if let frameClass = RTClass(RTRadianFrame), let materialClass = RTClass(RTRadianMaterial),
+           let frame = root.subviews.first(where: { $0.isKind(of: frameClass) }),
+           let material = frame.subviews.flatMap(\.subviews).first(where: { $0.isKind(of: materialClass) && !$0.isHidden }),
+           let mask = material.layer?.mask as? CAShapeLayer, mask.fillRule == .evenOdd, mask.frame == material.bounds {
+            self.material = material
+            backing.backgroundColor = NSColor.black.cgColor
+            mask.addSublayer(backing)
+        }
+
+        // Reveal the actual space behind the page. Both masks use the same contour,
         // so the hairline around the pane breaks exactly where the glass joins it.
         for mask in [pageMask, borderMask] {
             mask.fillRule = .evenOdd
@@ -217,6 +230,10 @@ private struct Swipe {
         mask.addPath(drop.contour, transform: transform)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if let material {
+            let strip = CGRect(x: swipe.forward ? x - 108 : x, y: y - 60, width: 108, height: 120)
+            backing.frame = material.convert(strip, from: pane)
+        }
         for layer in [pageMask, borderMask] {
             layer.frame = pane.bounds
             layer.path = mask

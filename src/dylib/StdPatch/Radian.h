@@ -31,3 +31,5 @@
 #define RTRadianNotices "ShellTransientNoticesView"
 #define RTRadianPane "ShellPaneView"
 #define RTRadianPaneBorder "ContentPaneBorder.BorderView"
+#define RTRadianFrame "ShellMaterialView"
+#define RTRadianMaterial "NativeMaterial.MaterialView"
