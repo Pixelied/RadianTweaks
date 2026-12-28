@@ -22,6 +22,12 @@ macOS can stop you at two points:
 
 To remove everything, choose **Remove** at the bottom of the Tweaks page.
 
+## Tab Hover Previews
+
+Turn on **Tab Hover Previews** in **Tweaks → Sidebar** and pause over a tab. The thumbnail, title, short URL and estimated memory each have their own switch. If none of the chosen details are available, nothing appears.
+
+The thumbnail is Radian’s last snapshot. Hovering never opens or wakes a page. **Estimated memory** is the main renderer’s footprint from CEF’s task manager. It may include shared work or leave out other processes. The preview omits it when the tab has no usable sample. No thumbnails are saved by the tweak.
+
 ## Passkeys
 
 Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. With **Passkeys** on, a small Safari window asks for them instead, with your passkeys from Apple Passwords. If Safari wasn't open, it closes again afterwards.

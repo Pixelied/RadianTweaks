@@ -12,3 +12,7 @@ static inline NSString *RTPatchSection(RTPatch *patch) { return patch->section; 
 static inline RTColor RTPatchColor(RTPatch *patch) { return patch->color; }
 static inline NSString *_Nullable RTPatchGlyph(RTPatch *patch) { return patch->glyph; }
 static inline BOOL RTPatchUnavailable(RTPatch *patch) { return patch->unavailable; }
+
+int64_t RTPreviewMemory(NSView *container);
+void RTEndPreviewMemory(void);
+static inline BOOL RTPatchOn(NSString *key) { RTPatch *p = RTPatchNamed(key); return p && p->on; }
