@@ -1,4 +1,6 @@
 // The names of Radian's own classes, in one place for when an update renames them.
+#define RTRadianShell "BrowserShellView"
+#define RTRadianSavedTabsBar "SavedTabsBarView"
 #define RTRadianSidebar "SidebarColumnView"
 #define RTRadianSpaces "SidebarSpacesView"
 #define RTRadianAddTabRow "SidebarAddTabRow"
