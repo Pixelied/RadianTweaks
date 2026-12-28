@@ -142,6 +142,8 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
         let canRepeat = resultType == unsafeBitCast(Void.self as Any.Type, to: UnsafeRawPointer.self)  // nothing to clean up in between
         if canRepeat { Search.show(open, in: shown, sidebar: all, of: controller, again: again) }
 
+        if RTPatchOn("searchAliases"), open.last == ["search", "sites"] { AliasEditor.add(to: shown) }
+
         let list = all.elements
         guard let items = list.last?["items"], let template = items.elements.last else { return }
         let item = Value(copying: template), id = item["page"]!
@@ -241,6 +243,7 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
             let row = Row(id: RTPatchKey(patch), title: RTPatchTitle(patch), info: RTPatchDetail(patch), isEnabled: running && RTSwitchWorks(patch), icon: Icons.icon(of: patch),
                           control: RTPatchUnavailable(patch) ? .value("Needs an update") : .toggle(isOn: RTSavedOn(patch)) { RTSavePatch(patch, $0) })
             if cards.last?.header == section { cards[cards.count - 1].rows.append(row) } else { cards.append(Card(id: section, header: section, rows: [row])) }
+            if row.id == "searchAliases", RTPatchOn(row.id) { cards[cards.count - 1].rows.append(AliasEditor.row) }
         }
         guard !RTRadianUpdatesItself() else {
             cards.append(Card(id: "updates", header: "Updates", rows: updates))

@@ -28,6 +28,12 @@ Turn on **Tab Hover Previews** in **Tweaks → Sidebar** and pause over a tab. T
 
 The thumbnail is Radian’s last snapshot. Hovering never opens or wakes a page. **Estimated memory** is the main renderer’s footprint from CEF’s task manager. It may include shared work or leave out other processes. The preview omits it when the tab has no usable sample. No thumbnails are saved by the tweak.
 
+## Website Search Aliases
+
+Turn on **Website Search Aliases** in **Tweaks → Websites**. Open **Search → Website Search → Additional Shortcuts → Manage…** with a browser window open. Choose a website, enter extra shortcuts separated by commas and save. Edit the list to change or remove a shortcut. Clear it to remove all aliases for that website.
+
+Aliases are case-insensitive. Radian’s shortcuts take priority, and its Tab and Space preferences still apply. The tweak stores aliases separately by website ID. It temporarily supplies a matching shortcut while Radian resolves the edit, then restores the original list before returning. Turning the tweak off leaves the original searches intact.
+
 ## Passkeys
 
 Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. With **Passkeys** on, a small Safari window asks for them instead, with your passkeys from Apple Passwords. If Safari wasn't open, it closes again afterwards.

@@ -26,3 +26,5 @@
 #define RTRadianSession "CEFSession"
 // Its name for a value its views read.
 #define RTRadianInstallUpdate "availableBrowserUpdate"
+#define RTRadianFieldCoordinator "TrackedTextField.Coordinator"
+#define RTRadianSearchSettings "SearchSettings"
