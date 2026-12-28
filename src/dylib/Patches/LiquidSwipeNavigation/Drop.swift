@@ -5,6 +5,8 @@ import CoreGraphics
 /// The open contour doubles as the glass rim. Filling it closes it along the page edge.
 struct Drop {
     let contour = CGMutablePath()
+    let glass = CGMutablePath()
+    private(set) var shoulder: CGFloat = 0
     let center: CGFloat
     let radius: CGFloat
     let ink: CGFloat
@@ -24,11 +26,15 @@ struct Drop {
             // A small wave follows the neck back to the edge as the last part rounds off.
             let wave = 9 * pow(1 - split, 3)
             if wave > 0.01 {
+                shoulder = 32
                 contour.move(to: CGPoint(x: 0, y: -32))
                 contour.addCurve(to: CGPoint(x: wave, y: 0), control1: CGPoint(x: 0, y: -8), control2: CGPoint(x: wave, y: -10))
                 contour.addCurve(to: CGPoint(x: 0, y: 32), control1: CGPoint(x: wave, y: 10), control2: CGPoint(x: 0, y: 8))
             }
-            contour.addEllipse(in: CGRect(x: center - radius, y: -radius, width: 2 * radius, height: 2 * radius))
+            extendGlass()
+            let circle = CGRect(x: center - radius, y: -radius, width: 2 * radius, height: 2 * radius)
+            contour.addEllipse(in: circle)
+            glass.addEllipse(in: circle)
             return
         }
 
@@ -37,12 +43,25 @@ struct Drop {
         let angle = 2.72 * p
         let x = center + radius * cos(angle), y = radius * sin(angle)
         let handle = min(x * 0.72 / sin(angle), 13, y * 0.9 / max(0.01, -cos(angle)))
-        let shoulder = 36 + 15 * sin(.pi * p)
+        shoulder = 36 + 15 * sin(.pi * p)
         let root = shoulder * (0.64 - 0.60 * p * p)
         let a = x - handle * sin(angle), b = y + handle * cos(angle)
         contour.move(to: CGPoint(x: 0, y: -shoulder))
         contour.addCurve(to: CGPoint(x: x, y: -y), control1: CGPoint(x: 0, y: -root), control2: CGPoint(x: a, y: -b))
         contour.addArc(center: CGPoint(x: center, y: 0), radius: radius, startAngle: -angle, endAngle: angle, clockwise: false)
         contour.addCurve(to: CGPoint(x: 0, y: shoulder), control1: CGPoint(x: a, y: b), control2: CGPoint(x: 0, y: root))
+
+        extendGlass()
+    }
+
+    // Close the native material beyond the pane. A straight line between the
+    // shoulders would draw a second refracting edge across the neck.
+    private func extendGlass() {
+        guard shoulder > 0 else { return }
+        glass.addPath(contour)
+        glass.addQuadCurve(to: CGPoint(x: -22, y: shoulder + 12), control: CGPoint(x: 0, y: shoulder + 12))
+        glass.addLine(to: CGPoint(x: -22, y: -shoulder - 12))
+        glass.addQuadCurve(to: CGPoint(x: 0, y: -shoulder), control: CGPoint(x: 0, y: -shoulder - 12))
+        glass.closeSubpath()
     }
 }

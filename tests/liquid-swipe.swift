@@ -11,6 +11,10 @@ import CoreGraphics
             let path = drop.contour, bounds = path.boundingBoxOfPath
             precondition(bounds.maxX > previous && bounds.minX >= -0.001)
             precondition(abs(bounds.midY) < 0.001)
+            // The system draws the return edge outside the visible pane.
+            precondition(drop.glass.contains(CGPoint(x: -1, y: 0)))
+            precondition(abs(drop.glass.boundingBoxOfPath.maxX - bounds.maxX) < 0.001)
+            precondition(drop.shoulder == bounds.maxY)
             for x in stride(from: 0.1, to: bounds.maxX - 0.01, by: 0.5) {
                 precondition(path.contains(CGPoint(x: x, y: 0), using: .evenOdd))
             }
@@ -20,6 +24,7 @@ import CoreGraphics
         precondition(ready.contour.boundingBoxOfPath.minX > 0)
         precondition(ready.contour.contains(CGPoint(x: ready.center, y: 0)))
         precondition(ready.ink == 1)
+        precondition(ready.shoulder == 0 && ready.glass == ready.contour)
         precondition(Drop(progress: 2, separation: 1, exit: 1).contour.isEmpty)
         // The first frame after Radian's threshold must already show a gap.
         for progress: CGFloat in [1, 1.1, 1.25] {
@@ -28,6 +33,8 @@ import CoreGraphics
             let neck = CGPoint(x: 13, y: 0)
             precondition(joined.contour.contains(neck))
             precondition(!split.contour.contains(neck))
+            precondition(!split.glass.contains(neck))
+            precondition(split.glass.contains(CGPoint(x: split.center, y: 0)))
         }
         print("✓ the swipe stays connected until separation and closes on exit")
     }

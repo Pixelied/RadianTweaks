@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Follow Radian's selection instead of guessing the threshold from distance or
 /// velocity. Only check for the presence of an entry, never read its contents.
@@ -26,46 +27,47 @@ private struct Swipe {
     }
 }
 
-/// Decoration only. Do not intercept page input or swipe events.
+/// The sheet extends past the opening. Its closing edge stays outside
+/// the pane so the frame and the neck read as one continuous surface.
 private final class Bubble: NSView {
-    private let glass = NSGlassEffectView()
-    private let shape = CAShapeLayer()
-    private let fade = CAGradientLayer()
-    private let forward: Bool
+    private struct Sheet: View {
+        let outline: Path
+        let clear: Bool
 
-    // Keep AppKit's rectangular boundary outside the entire moving contour.
-    // The neck, tip and detached drop all sample the same sheet of glass.
-    init(forward: Bool, dark: Bool, scale: CGFloat) {
+        var body: some View {
+            Color.clear
+                .glassEffect(clear ? .clear : .regular, in: outline)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    let clear = RTPatchOn("swipeClear") && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    private let host = NSHostingView(rootView: Sheet(outline: Path(), clear: false))
+    private let forward: Bool
+    private let scale: CGFloat
+
+    init(forward: Bool, scale: CGFloat) {
         self.forward = forward
+        self.scale = scale
         super.init(frame: .zero)
         wantsLayer = true
-        let clear = RTPatchOn("swipeClear") && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        glass.style = clear ? .clear : .regular
-        if clear {
-            glass.tintColor = (dark ? NSColor.black : NSColor.white).withAlphaComponent(0.13)
-        }
-        glass.contentView = NSView()
-        addSubview(glass)
-        fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
-        fade.startPoint = CGPoint(x: forward ? 1 : 0, y: 0.5)
-        fade.endPoint = CGPoint(x: forward ? 0.78 : 0.22, y: 0.5)
-        shape.anchorPoint = .zero
-        shape.setAffineTransform(CGAffineTransform(scaleX: forward ? -scale : scale, y: scale))
-        fade.mask = shape
-        layer?.mask = fade
+        clipsToBounds = true
+        host.sizingOptions = []
+        addSubview(host)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func update(frame rect: CGRect, path: CGPath, brightness: CGFloat) {
-        if frame != rect { frame = rect }
-        if fade.bounds.size != bounds.size {
-            fade.frame = bounds
-            shape.position = CGPoint(x: forward ? bounds.maxX : 0, y: bounds.midY)
-            glass.frame = bounds.insetBy(dx: -20, dy: -20)
+    func update(frame rect: CGRect, drop: Drop, brightness: CGFloat) {
+        if frame != rect {
+            frame = rect
+            host.frame = bounds.insetBy(dx: -36, dy: -24)
         }
-        shape.contentsScale = window?.backingScaleFactor ?? 2
-        shape.path = path
+        let transform = CGAffineTransform(translationX: forward ? bounds.maxX + 36 : 36, y: host.bounds.midY)
+            .scaledBy(x: forward ? -scale : scale, y: scale)
+        let outline = Path(drop.glass).applying(transform)
+        host.rootView = Sheet(outline: outline, clear: clear)
         alphaValue = brightness
     }
 
@@ -79,7 +81,10 @@ private final class Bubble: NSView {
     private weak var indicator: NSView?
     private let cover = CALayer(), backing = CALayer()
     private weak var material: NSView?
-    private let reveal = CAGradientLayer()
+    private var tints: [CALayer] = []
+    private let edge = CAShapeLayer()
+    private let transition = CAGradientLayer()
+    private let backdrop = CAGradientLayer()
     private let pageMask = CAShapeLayer(), borderMask = CAShapeLayer()
     private let surface = CALayer(), rim = CAShapeLayer(), arrow = CAShapeLayer()
     private let sheen = CAGradientLayer(), lens = CAShapeLayer()
@@ -115,6 +120,7 @@ private final class Bubble: NSView {
         if drop.pane?.layer?.mask === drop.pageMask { drop.pane?.layer?.mask = nil }
         if drop.border?.layer?.mask === drop.borderMask { drop.border?.layer?.mask = nil }
         drop.backing.removeFromSuperlayer()
+        for tint in drop.tints { tint.removeFromSuperlayer() }
         drop.surface.removeFromSuperlayer()
         drop.bubble?.removeFromSuperview()
         objc_setAssociatedObject(view, &key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -133,7 +139,7 @@ private final class Bubble: NSView {
         indicator = view
         swipe = sample
         let dark = root.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        bubble = RTPatchOn("swipeGlass") ? Bubble(forward: sample.forward, dark: dark, scale: scale) : nil
+        bubble = RTPatchOn("swipeGlass") ? Bubble(forward: sample.forward, scale: scale) : nil
         super.init()
 
         // Radian cuts the page out of its backdrop too. Extend just this patch of
@@ -145,10 +151,29 @@ private final class Bubble: NSView {
             self.material = material
             backing.backgroundColor = NSColor.black.cgColor
             mask.addSublayer(backing)
+
+            // Radian cuts the pane out of the space's colour layers too.
+            // Extend each fill under the opening within its own blending group.
+            for section in frame.subviews {
+                for case let wash as CAShapeLayer in section.layer?.sublayers ?? [] {
+                    guard wash.fillRule == .evenOdd, wash.frame == section.bounds,
+                          let color = wash.fillColor, let path = wash.path else { continue }
+                    let x = sample.forward ? pane.bounds.maxX : pane.bounds.minX
+                    func painted(_ offset: CGFloat) -> Bool {
+                        let point = CGPoint(x: x + (sample.forward ? -offset : offset), y: pane.bounds.midY)
+                        return path.contains(wash.convert(point, from: page), using: .evenOdd)
+                    }
+                    guard painted(-2), !painted(2) else { continue }
+                    let tint = CALayer()
+                    tint.backgroundColor = color
+                    wash.addSublayer(tint)
+                    tints.append(tint)
+                }
+            }
         }
 
-        // Reveal the actual space behind the page. Both masks use the same contour,
-        // so the hairline around the pane breaks exactly where the glass joins it.
+        // Keep the page opening and the border independent. The native hairline
+        // sits just outside the pane, so cutting both to its bounds would erase it.
         for mask in [pageMask, borderMask] {
             mask.fillRule = .evenOdd
             mask.contentsScale = view.window?.backingScaleFactor ?? 2
@@ -159,39 +184,12 @@ private final class Bubble: NSView {
         surface.anchorPoint = .zero
         surface.bounds = CGRect(x: 0, y: -60, width: 108, height: 120)
         surface.masksToBounds = true
-        // A hard cut at x = 0 would leave a straight seam in the translucent frame.
-        let blend = CAGradientLayer()
-        blend.frame = surface.bounds
-        blend.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
-        blend.startPoint = CGPoint(x: 0, y: 0.5)
-        blend.endPoint = CGPoint(x: 0.14, y: 0.5)
-        surface.mask = blend
-
         for shape in [rim, arrow, lens] {
             shape.contentsScale = view.window?.backingScaleFactor ?? 2
             shape.fillColor = nil
             shape.lineJoin = .round
             shape.lineCap = .round
         }
-        surface.addSublayer(rim)
-        surface.addSublayer(sheen)
-        surface.addSublayer(arrow)
-        sheen.frame = surface.bounds
-        sheen.mask = lens
-        lens.frame = sheen.bounds
-        lens.bounds = surface.bounds
-        lens.fillColor = NSColor.black.cgColor
-        sheen.colors = [0.27, 0.035, 0, 0.10].map { NSColor.white.withAlphaComponent($0).cgColor }
-        sheen.locations = [0, 0.37, 0.76, 1]
-        sheen.startPoint = CGPoint(x: 0.55, y: 0.31)
-        sheen.endPoint = CGPoint(x: 0.44, y: 0.69)
-        rim.lineWidth = 0.8
-        rim.strokeColor = NSColor.white.withAlphaComponent(0.35).cgColor
-        rim.fillColor = NSColor.white.withAlphaComponent(0.035).cgColor
-        rim.shadowColor = NSColor.black.cgColor
-        rim.shadowRadius = 5
-        rim.shadowOffset = CGSize(width: 1, height: 2)
-        rim.shadowOpacity = 0.14
         arrow.lineWidth = 2.55
         arrow.strokeColor = dark ? NSColor.white.cgColor : NSColor.black.cgColor
         let path = CGMutablePath()
@@ -205,20 +203,61 @@ private final class Bubble: NSView {
             arrow.shadowOpacity = 0.36
             arrow.shadowOffset = CGSize(width: 0, height: 1)
             arrow.shadowRadius = 1.6
-            // Let the space colour flow into the neck; ease in the webpage
-            // beneath the tip as it moves out over the page.
-            reveal.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
-            reveal.startPoint = CGPoint(x: sample.forward ? 1 : 0, y: 0.5)
-            reveal.endPoint = CGPoint(x: sample.forward ? 0.47 : 0.53, y: 0.5)
-            pageMask.addSublayer(reveal)
+            // Crossfade at the join only. Keep some of the actual space behind
+            // the page all the way through separation, even under the far rim.
+            // Regular glass diffuses more of the background than clear glass.
+            for fade in [transition, backdrop] {
+                fade.colors = [0, 0.035, 0.5, 0.965, 1].map { NSColor.black.withAlphaComponent($0).cgColor }
+                fade.locations = [0, 0.15, 0.5, 0.85, 1]
+                let start: CGFloat = fade === transition ? 0.055 : 0
+                fade.startPoint = CGPoint(x: sample.forward ? 1 - start : start, y: 0.5)
+                let span: CGFloat = fade === transition ? 0.24 : 0.47
+                fade.endPoint = CGPoint(x: sample.forward ? 1 - span : span, y: 0.5)
+            }
+            bubble.layer?.mask = transition
+            backdrop.opacity = bubble.clear ? 0.48 : 0.38
+            pageMask.addSublayer(backdrop)
             bubble.alphaValue = 0
-            rim.lineWidth = 0.55
-            rim.strokeColor = NSColor.white.withAlphaComponent(0.48).cgColor
-            rim.shadowRadius = 3.5
-            rim.shadowOpacity = 0.105
             root.addSubview(bubble, positioned: .above, relativeTo: pane)
             bubble.layer?.zPosition = 1
+        } else {
+            // A hard cut at x = 0 would leave a straight seam in the translucent frame.
+            let blend = CAGradientLayer()
+            blend.frame = surface.bounds
+            blend.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
+            blend.startPoint = CGPoint(x: 0, y: 0.5)
+            blend.endPoint = CGPoint(x: 0.14, y: 0.5)
+            surface.mask = blend
+
+            surface.addSublayer(rim)
+            surface.addSublayer(sheen)
+            sheen.frame = surface.bounds
+            sheen.mask = lens
+            lens.frame = sheen.bounds
+            lens.bounds = surface.bounds
+            lens.fillColor = NSColor.black.cgColor
+            sheen.colors = [0.27, 0.035, 0, 0.10].map { NSColor.white.withAlphaComponent($0).cgColor }
+            sheen.locations = [0, 0.37, 0.76, 1]
+            sheen.startPoint = CGPoint(x: 0.55, y: 0.31)
+            sheen.endPoint = CGPoint(x: 0.44, y: 0.69)
+            rim.lineWidth = 0.8
+            rim.strokeColor = NSColor.white.withAlphaComponent(0.35).cgColor
+            rim.fillColor = NSColor.white.withAlphaComponent(0.035).cgColor
+            rim.shadowColor = NSColor.black.cgColor
+            rim.shadowRadius = 5
+            rim.shadowOffset = CGSize(width: 1, height: 2)
+            rim.shadowOpacity = 0.14
         }
+        surface.addSublayer(arrow)
+
+        // Continue the pane's own stroke around the moving contour.
+        let paint = border?.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first
+        edge.strokeColor = (paint?.colors as? [CGColor])?.first ?? (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.1).cgColor
+        edge.lineWidth = ((paint?.mask as? CAShapeLayer)?.lineWidth ?? 0.5) / scale
+        edge.fillColor = nil
+        edge.contentsScale = (view.window?.backingScaleFactor ?? 2) * scale
+        edge.lineCap = .round
+        surface.addSublayer(edge)
         surface.zPosition = 2
         host.addSublayer(surface)
         objc_setAssociatedObject(view, &Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -304,22 +343,35 @@ private final class Bubble: NSView {
         if let material {
             backing.frame = material.convert(strip, from: pane)
         }
-        for layer in [pageMask, borderMask] {
-            layer.frame = pane.bounds
-            layer.path = mask
+        for tint in tints {
+            if let wash = tint.superlayer { tint.frame = wash.convert(strip, from: pane.layer) }
         }
+        pageMask.frame = pane.bounds
+        pageMask.path = mask
+        // The border is half a point outside the pane. Hide just the segment
+        // between the two tangents, then route the stroke through the drop.
+        let cutout = CGMutablePath()
+        borderMask.frame = pane.bounds.insetBy(dx: -1, dy: -1)
+        cutout.addRect(borderMask.bounds)
+        if drop.shoulder > 0 {
+            let h = scale * drop.shoulder
+            cutout.addRect(CGRect(x: x, y: y + 1 - h, width: 2, height: 2 * h))
+        }
+        borderMask.path = cutout
+        edge.path = drop.contour
         surface.position = root.convert(CGPoint(x: x, y: y + surface.bounds.minY * scale), from: pane)
         surface.setAffineTransform(CGAffineTransform(scaleX: sign * scale, y: scale))
         if let bubble {
-            reveal.frame = strip
-            reveal.opacity = Float(0.24 + 0.48 * min(1, max(0, split)))
-            bubble.update(frame: root.convert(strip, from: pane), path: drop.contour, brightness: brightness)
+            backdrop.frame = strip
+            transition.frame = CGRect(origin: .zero, size: strip.size)
+            bubble.update(frame: root.convert(strip, from: pane), drop: drop, brightness: brightness)
+        } else {
+            lens.path = drop.contour
+            sheen.opacity = Float(brightness)
+            rim.path = drop.contour
+            rim.shadowPath = drop.contour
+            rim.opacity = Float(brightness)
         }
-        lens.path = drop.contour
-        sheen.opacity = Float(brightness) * (bubble == nil ? 1 : 0.65)
-        rim.path = drop.contour
-        rim.shadowPath = drop.contour
-        rim.opacity = Float(brightness)
         arrow.position = CGPoint(x: drop.center - 1, y: 0)
         arrow.opacity = Float(drop.ink * (0.7 + 0.3 * min(1, split)))
         arrow.setAffineTransform(CGAffineTransform(scaleX: drop.radius / 22, y: drop.radius / 22))
