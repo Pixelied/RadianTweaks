@@ -22,6 +22,24 @@ macOS can stop you at two points:
 
 To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks page.
 
+## Liquid Swipe Navigation
+
+In **Tweaks → Websites**, open **Liquid Swipe Navigation** and turn it on. Swipe back or forward and the arrow stretches out from the edge of the page. Release when it comes free to navigate, or slide back to cancel. Radian controls the threshold and trackpad feedback. With Reduce Motion on, Radian keeps its usual indicator.
+
+## Tab Hover Previews
+
+In **Tweaks → Sidebar**, open **Tab Hover Previews** and turn it on. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot. Hovering keeps sleeping tabs asleep.
+
+**Estimated memory** shows the main renderer’s footprint from CEF’s task manager. It can include shared work or leave out other processes. Missing details are omitted. If none of the selected details are available, the preview stays hidden.
+
+Previews and swipe navigation have independent **Liquid Glass** and **Clear Glass** switches. Previews start with regular glass and swipes with clear glass.
+
+## Multiple Search Shortcuts
+
+Turn on **Multiple Search Shortcuts** in **Tweaks → Websites**. With a browser window open, go to **Search → Website Search** and add or edit a site. Separate shortcuts with commas, like `youtube, yt, y`. Edit the list to change or remove a shortcut.
+
+Radian keeps the first shortcut. The others are stored locally by website ID and work while the tweak is on. Matching ignores case, respects Radian’s Tab and Space preferences and gives existing shortcuts priority.
+
 ## Passkeys
 
 Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. With **Passkeys** on, a small Safari window asks for them instead, with your passkeys from Apple Passwords. If Safari wasn't open, it closes again afterwards.
