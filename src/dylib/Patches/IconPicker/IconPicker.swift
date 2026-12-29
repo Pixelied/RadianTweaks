@@ -958,6 +958,28 @@ private final class Decoration {
   }
   private static var choices = prefs.dictionary(forKey: "dooItems") as? [String: [String]] ?? [:]
   private static var tintedFolders = [ObjectIdentifier: FolderTint]()
+  // The lift lives in another window and is absent from both rows and tiles.
+  private static weak var dragList: NSView?
+  private static var dragID: String?
+  private static var dragging = false
+  private static let rowIDs = NSMapTable<NSView, NSString>.weakToStrongObjects()
+
+  @objc static func detachedRowChanged(_ row: NSView) {
+    guard let list = dragList, dragID != nil else { return }
+    invalidateList(list)
+  }
+
+  private static func liftRow(in list: NSView) -> NSView? {
+    guard let lift = child(list, "lift"), child(lift, "isHidden") as? Bool != true,
+      let type = RTClass(RTRadianTabRow) else { return nil }
+    for key in ["rowView", "row"] {
+      guard let view = child(lift, key) as? NSView else { continue }
+      if view.isKind(of: type) { return view }
+      if let row = view.subviews.first(where: { $0.isKind(of: type) }) { return row }
+    }
+    return nil
+  }
+
   private static var decorated = [ObjectIdentifier: Decoration]()
   /// The color of the icon someone picked for a tab, for Tint Pinned Tabs.
   static func pickedColor(_ id: String) -> NSColor? {
@@ -973,6 +995,10 @@ private final class Decoration {
     if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
     menuObserver = nil
     clearEditor()
+    dragging = false
+    dragList = nil
+    dragID = nil
+    rowIDs.removeAllObjects()
     contextRow = nil
     contextID = nil
     pending.removeAllObjects()
@@ -989,7 +1015,26 @@ private final class Decoration {
     ) { note in
       if let menu = note.object as? NSMenu { addMenuItem(menu) }
     }
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [
+      .leftMouseDown, .rightMouseDown, .leftMouseDragged, .leftMouseUp
+    ]) { e in
+      if e.type == .leftMouseDragged {
+        if !dragging, let list = dragList, dragID != nil {
+          dragging = true
+          invalidateList(list)
+        }
+        return e
+      }
+      if e.type == .leftMouseUp {
+        if dragging {
+          dragging = false
+          DispatchQueue.main.async { refreshLists?() }
+        }
+        return e
+      }
+      dragging = false
+      dragID = nil
+      dragList = nil
       contextID = nil
       let flags = e.modifierFlags.intersection([.option, .shift, .command, .control])
       if editorPanel == nil {
@@ -997,13 +1042,30 @@ private final class Decoration {
         editorID = nil
       }
       let context = e.type == .rightMouseDown || flags == [.control]
-      guard context || flags == [.option],
+      let tracking = !context && flags != [.option]
+      guard !tracking || !decorated.isEmpty,
         let w = e.window, let root = w.contentView
       else { return e }
       var hit = root.hitTest(
         root.superview?.convert(e.locationInWindow, from: nil) ?? e.locationInWindow)
+      var candidate: String?
       while let row = hit {
+        if tracking, let id = rowIDs.object(forKey: row) { candidate = id as String }
         if NSStringFromClass(type(of: row)) == "Radian.SidebarTabListView" {
+          if tracking {
+            // Some sidebar hit tests return the list itself.
+            if candidate == nil {
+              for case let view as NSView in rowIDs.keyEnumerator()
+              where view.isDescendant(of: row) && !view.isHiddenOrHasHiddenAncestor
+                && view.bounds.contains(view.convert(e.locationInWindow, from: nil)) {
+                candidate = rowIDs.object(forKey: view) as String?
+                break
+              }
+            }
+            dragID = candidate
+            dragList = candidate == nil ? nil : row
+            return e
+          }
           for (view, id, folder) in items(row)
           where view.bounds.contains(view.convert(e.locationInWindow, from: nil)) {
             if context {
@@ -1071,7 +1133,17 @@ private final class Decoration {
     var seen = Set<ObjectIdentifier>()
     let changed = Set(lists.map(ObjectIdentifier.init))
     for view in lists where view.window != nil {
-      for (row, id, folder) in items(view) {
+      var rows = items(view)
+      if view === dragList, let id = dragID, let lifted = liftRow(in: view),
+        !rows.contains(where: { $0.0 === lifted })
+      {
+        rows.append((lifted, id, false))
+      }
+      for (row, id, folder) in rows {
+        if !folder {
+          if choices[id] != nil { rowIDs.setObject(id as NSString, forKey: row) }
+          else { rowIDs.removeObject(forKey: row) }
+        }
         guard let stored = choices[id], stored.count == 2 else { continue }
         if folder {
           guard let layer = child(row, "iconLayer") as? CALayer else { continue }

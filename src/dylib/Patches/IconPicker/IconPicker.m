@@ -18,6 +18,7 @@ static NSString *Verify(RTPatch *patch) {
 
 
 static void Watch(RTPatch *patch, const char *name, SEL selector) {
+    Class rowClass = RTClass(RTRadianTabRow);
     Class listClass = RTClass(RTRadianTabList);
     __block void (*original)(id, SEL);
     original = (void *)RTHook(name, selector, imp_implementationWithBlock(^(NSView *view) {
@@ -26,6 +27,7 @@ static void Watch(RTPatch *patch, const char *name, SEL selector) {
         NSView *list = view;
         while (list && ![list isKindOfClass:listClass]) list = list.superview;
         if (list) [RTIconPicker invalidateList:list];
+        else if ([view isKindOfClass:rowClass]) [RTIconPicker detachedRowChanged:view];
     }));
 }
 
@@ -40,6 +42,8 @@ static void Install(RTPatch *patch) {
     Watch(patch, RTRadianTabList, @selector(viewDidMoveToWindow));
     Watch(patch, RTRadianTabList, @selector(viewDidChangeEffectiveAppearance));
     Watch(patch, RTRadianTabRow, @selector(layout));
+    Watch(patch, RTRadianTabRow, @selector(viewDidMoveToSuperview));
+    Watch(patch, RTRadianTabRow, @selector(viewDidUnhide));
     Watch(patch, RTRadianFolderRow, @selector(layout));
     RTIconPicker.refreshLists = ^{
         for (NSView *list in RTViews(RTRadianTabList)) [RTIconPicker invalidateList:list];
