@@ -27,6 +27,9 @@ import Foundation
         }
         precondition(lookup("inbox", saved: ["video": ["inbox"]]) == nil)
         precondition(video.hints(in: sites, aliases: aliases) == ["y", "yt"])
+        precondition(video.hints(in: sites, aliases: [:], draft: ["youtube", "YT"]) == ["y", "yo"])
+        precondition(video.hints(in: sites, aliases: ["video": ["yt"]], draft: ["youtube"]) == ["y", "yo", "yt"])
+        precondition(video.hints(in: sites, aliases: aliases, draft: ["y"]) == ["yt"])
         print("✓ unique Tab shortcuts, explicit overrides, conflicts and ordinary input")
     }
 }

@@ -24,7 +24,23 @@ private final class Contents: NSView {
             addSubview(label)
             return label
         }
-        memory = line(details.memory, font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular), opacity: 0.82)
+        if let value = details.memory {
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            memory = line(value, font: font, opacity: 0.95)
+            let caption = line("Estimated memory", font: .systemFont(ofSize: 11), opacity: 0.76)
+            // Leave room for the measurement even when the first sample is pending.
+            if let memory, let caption {
+                let trailing: CGFloat = 76
+                let leading = memory.frame.width - trailing - 8
+                if leading >= ceil(caption.intrinsicContentSize.width) + 4 {
+                    caption.frame = NSRect(x: 14, y: memory.frame.minY, width: leading, height: memory.frame.height)
+                    memory.frame = NSRect(x: width - 14 - trailing, y: memory.frame.minY, width: trailing, height: memory.frame.height)
+                    memory.alignment = .right
+                    height = memory.frame.maxY
+                }
+            }
+            if details.address != nil || details.title != nil { height += 3 }
+        }
         line(details.address, font: .systemFont(ofSize: 12), opacity: 0.78)?.lineBreakMode = .byTruncatingMiddle
         _ = line(details.title, font: .systemFont(ofSize: 13, weight: .semibold), opacity: 1)
         if let image = details.image {
@@ -50,6 +66,8 @@ private final class Contents: NSView {
         setFrameSize(NSSize(width: width, height: height))
         autoresizingMask = .minYMargin  // stays at the top while the card changes height
     }
+
+    func clearMemory() { memory?.stringValue = "" }
 
     func update(_ details: Details) { memory?.stringValue = details.memory ?? "" }
 
@@ -83,6 +101,7 @@ private final class Preview: NSView {
         for view in stage.subviews where view !== old || !next.hasPhoto {
             view.removeFromSuperview()
         }
+        old?.clearMemory()
         contents = next
         // Glass this small hardly blurs, so the page's own text would show behind ours.
         glass.tintColor = next.hasPhoto ? nil : NSColor(name: nil) { appearance in
@@ -136,7 +155,7 @@ private struct Details {
 
     var memory: String? {
         guard bytes >= 0 else { return nil }
-        return "Estimated memory   " + (bytes == 0 ? "…" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory))
+        return bytes == 0 ? "…" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory)
     }
 
     /// Whether a card with these has the same things on it, except for the amount of memory.
@@ -252,6 +271,8 @@ private struct Details {
         if preview?.window !== window { close() }
         stopWatching()
         rest?.invalidate()
+        // Even visually identical cards need a fresh anchor on the next row.
+        if self.row !== row { details = nil }
         self.area = area
         self.row = row
         waited = 0

@@ -10,6 +10,7 @@ struct Drop {
     let center: CGFloat
     let radius: CGFloat
     let ink: CGFloat
+    let glassOpacity: CGFloat
 
     init(progress: CGFloat, separation: CGFloat, exit: CGFloat = 0) {
         let p = min(1, max(0, progress))
@@ -18,6 +19,8 @@ struct Drop {
         let pull = p * (73 - 12 * p) // less travel near the end
         center = pull - 22 + 10 * separation + 12 * stretch / (1 + stretch) + 5 * exit
         radius = 22 * (1 - exit) * (1 + 0.045 * sin(.pi * split))
+        let edge = min(1, p * 5)
+        glassOpacity = edge * edge * (3 - 2 * edge) * (1 - exit)
         let reveal = min(1, max(0, (p - 0.28) / 0.52))
         ink = reveal * reveal * (3 - 2 * reveal) * (1 - exit)
         guard radius > 0, p > 0 else { return }

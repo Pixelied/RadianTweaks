@@ -61,7 +61,7 @@ private final class Bubble: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func update(frame rect: CGRect, drop: Drop, brightness: CGFloat) {
+    func update(frame rect: CGRect, drop: Drop) {
         if frame != rect {
             frame = rect
             host.frame = bounds.insetBy(dx: -36, dy: -24)
@@ -72,7 +72,7 @@ private final class Bubble: NSView {
         host.rootView = Sheet(outline: outline, clear: clear)
         // Keep the native material in the same transaction as the pane cutout.
         host.layoutSubtreeIfNeeded()
-        alphaValue = brightness
+        alphaValue = drop.glassOpacity
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -384,7 +384,8 @@ private final class Bubble: NSView {
             moving = t < 1
             if !moving { split = 1 }
         } else {
-            split = fromSplit * max(0, 1 - elapsed / 0.06)
+            let remaining = max(0, 1 - elapsed / 0.06)
+            split = fromSplit * remaining * remaining * (3 - 2 * remaining)
             moving = split > 0
         }
 
@@ -392,8 +393,7 @@ private final class Bubble: NSView {
         if split > 0 && progress < 1 {
             split *= max(0, 1 - (1 - progress) * 6)
         }
-        render(Drop(progress: progress, separation: split, exit: exit), in: pane, view: view, root: root,
-               brightness: min(1, progress * 5) * (1 - exit))
+        render(Drop(progress: progress, separation: split, exit: exit), in: pane, view: view, root: root)
         if moving && link == nil {
             link = view.displayLink(target: self, selector: #selector(tick(_:)))
             link?.add(to: .main, forMode: .common)
@@ -403,7 +403,7 @@ private final class Bubble: NSView {
         }
     }
 
-    private func render(_ drop: Drop, in pane: NSView, view: NSView, root: NSView, brightness: CGFloat) {
+    private func render(_ drop: Drop, in pane: NSView, view: NSView, root: NSView) {
         let y = pane.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), from: view).y
         let x = swipe.forward ? pane.bounds.width : 0
         let sign: CGFloat = swipe.forward ? -1 : 1
@@ -444,7 +444,7 @@ private final class Bubble: NSView {
         surface.setAffineTransform(CGAffineTransform(scaleX: sign * scale, y: scale))
         backdrop.frame = strip
         transition.frame = CGRect(origin: .zero, size: strip.size)
-        bubble.update(frame: root.convert(strip, from: pane), drop: drop, brightness: brightness)
+        bubble.update(frame: root.convert(strip, from: pane), drop: drop)
         arrow.position = CGPoint(x: drop.center - 1, y: 0)
         arrow.opacity = Float(drop.ink * (0.7 + 0.3 * min(1, split)))
         let iconScale = drop.radius / 22 * (0.82 + 0.18 * drop.ink)

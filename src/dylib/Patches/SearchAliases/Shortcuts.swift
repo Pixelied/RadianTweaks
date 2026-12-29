@@ -46,7 +46,13 @@ struct Website {
         return candidates.count == 1 ? candidates[0] : nil
     }
 
-    func hints(in sites: [Website], aliases: [String: [String]]) -> [String] {
+    func hints(in savedSites: [Website], aliases saved: [String: [String]], draft: [String]? = nil) -> [String] {
+        var sites = savedSites, aliases = saved
+        if let draft, let index = sites.firstIndex(where: { $0.id == id }) {
+            let words = draft.map { $0.lowercased() }
+            sites[index] = Website(id: id, name: name, shortcut: words.first ?? "", host: host)
+            aliases[id] = Array(words.dropFirst())
+        }
         var seen = Set<String>()
         return suggestions.filter { word in
             guard seen.insert(word).inserted, aliases[id]?.contains(word) != true,
