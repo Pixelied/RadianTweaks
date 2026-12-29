@@ -44,6 +44,13 @@ static void Install(RTPatch *patch) {
     Watch(patch, RTRadianTabRow, @selector(layout));
     Watch(patch, RTRadianTabRow, @selector(viewDidMoveToSuperview));
     Watch(patch, RTRadianTabRow, @selector(viewDidUnhide));
+    // The preview window can redraw without another layout pass.
+    __block void (*drawRow)(id, SEL);
+    drawRow = (void *)RTHook(RTRadianTabRow, @selector(viewWillDraw),
+        imp_implementationWithBlock(^(NSView *row) {
+            drawRow(row, @selector(viewWillDraw));
+            if (patch->on) [RTIconPicker detachedRowChanged:row];
+        }));
     Watch(patch, RTRadianFolderRow, @selector(layout));
     RTIconPicker.refreshLists = ^{
         for (NSView *list in RTViews(RTRadianTabList)) [RTIconPicker invalidateList:list];

@@ -964,13 +964,79 @@ private final class Decoration {
   private static var dragging = false
   private static let rowIDs = NSMapTable<NSView, NSString>.weakToStrongObjects()
 
-  @objc static func detachedRowChanged(_ row: NSView) {
-    guard let list = dragList, dragID != nil else { return }
-    invalidateList(list)
+  private static func faviconLayers(in row: NSView) -> (layers: [CALayer?], placeholders: [ObjectIdentifier: CGRect]) {
+    var layers =
+      ["pageFavicon", "savedFavicon", "markFavicon"].map { key -> CALayer? in
+        let object = child(row, key)
+        if let image = child(object, "image") as? CALayer { return image }
+        return child(object, "presence") as? CALayer ?? object as? CALayer
+      }
+    var placeholderFrames = [ObjectIdentifier: CGRect]()
+    // Radian draws loaded favicons and fallback globes in separate planes.
+    // Pinned tiles nest these planes inside the glass content view.
+    let roots = ([row] + row.subviews).compactMap { $0.layer }
+    for root in roots {
+      for plane in root.sublayers ?? [] where plane.bounds.width == row.bounds.width {
+        guard let glyph = plane.sublayers?.first,
+          glyph.bounds.width == 16, glyph.bounds.height == 16,
+          abs(glyph.frame.midY - plane.bounds.midY) < 1,
+          glyph.contents != nil || glyph.mask != nil
+            || decorated[ObjectIdentifier(glyph)] != nil
+        else { continue }
+        // The globe uses its own mask, which Radian updates on selection.
+        // Suppress its dedicated plane instead, leaving the symbol untouched.
+        if glyph.contents == nil, glyph.mask != nil, plane.sublayers?.count == 1,
+          let parent = plane.superlayer
+        {
+          placeholderFrames[ObjectIdentifier(plane)] = plane.convert(glyph.frame, to: parent)
+          layers.append(plane)
+        } else {
+          layers.append(glyph)
+        }
+      }
+    }
+    return (layers, placeholderFrames)
+  }
+  private static func decorate(
+    _ layers: [CALayer?], _ placeholderFrames: [ObjectIdentifier: CGRect],
+    _ v: [String], in view: NSView, seen: inout Set<ObjectIdentifier>
+  ) {
+    for case let l? in layers where l.superlayer != nil && l.bounds.width > 0 {
+      let k = ObjectIdentifier(l)
+      guard seen.insert(k).inserted else { continue }
+      if decorated[k]?.value != v || decorated[k]?.target !== l
+        || decorated[k]?.blank !== l.mask || decorated[k]?.cover.superlayer !== l.superlayer
+      {
+        decorated[k]?.remove()
+        decorated[k] = Decoration(l, v)
+      }
+      if let d = decorated[k] {
+        d.list = view
+        let frame = placeholderFrames[k] ?? l.frame
+        if d.cover.frame != frame { d.cover.frame = frame }
+        if d.cover.isHidden != l.isHidden { d.cover.isHidden = l.isHidden }
+      }
+    }
   }
 
-  private static func liftRow(in list: NSView) -> NSView? {
-    guard let lift = child(list, "lift"), child(lift, "isHidden") as? Bool != true,
+  // The lift can be laid out and displayed before the queued list refresh runs.
+  // Install the mask and replacement together, including while the lift is hidden.
+  @objc static func detachedRowChanged(_ row: NSView) {
+    guard let list = dragList, row.window == nil || row.window !== list.window,
+      let id = dragID, let stored = choices[id], stored.count == 2,
+      row === liftRow(in: list, includeHidden: true) else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    let dark = row.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let (layers, frames) = faviconLayers(in: row)
+    var seen = Set<ObjectIdentifier>()
+    decorate(layers, frames, [stored[0], Art.legible(stored[1], dark: dark)], in: list, seen: &seen)
+  }
+
+  private static func liftRow(in list: NSView, includeHidden: Bool = false) -> NSView? {
+    guard let lift = child(list, "lift"),
+      includeHidden || child(lift, "isHidden") as? Bool != true,
       let type = RTClass(RTRadianTabRow) else { return nil }
     for key in ["rowView", "row"] {
       guard let view = child(lift, key) as? NSView else { continue }
@@ -1021,6 +1087,7 @@ private final class Decoration {
       if e.type == .leftMouseDragged {
         if !dragging, let list = dragList, dragID != nil {
           dragging = true
+          if let row = liftRow(in: list, includeHidden: true) { detachedRowChanged(row) }
           invalidateList(list)
         }
         return e
@@ -1029,9 +1096,13 @@ private final class Decoration {
         if dragging {
           dragging = false
           DispatchQueue.main.async { refreshLists?() }
+        } else {
+          dragList = nil
+          dragID = nil
         }
         return e
       }
+      if let previous = dragList { invalidateList(previous) }
       dragging = false
       dragID = nil
       dragList = nil
@@ -1134,7 +1205,7 @@ private final class Decoration {
     let changed = Set(lists.map(ObjectIdentifier.init))
     for view in lists where view.window != nil {
       var rows = items(view)
-      if view === dragList, let id = dragID, let lifted = liftRow(in: view),
+      if view === dragList, let id = dragID, let lifted = liftRow(in: view, includeHidden: dragging),
         !rows.contains(where: { $0.0 === lifted })
       {
         rows.append((lifted, id, false))
@@ -1161,55 +1232,8 @@ private final class Decoration {
         }
         let dark = row.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let v = [stored[0], Art.legible(stored[1], dark: dark)]
-        var layers =
-          ["pageFavicon", "savedFavicon", "markFavicon"].map { key -> CALayer? in
-            let object = child(row, key)
-            if let image = child(object, "image") as? CALayer { return image }
-            return child(object, "presence") as? CALayer ?? object as? CALayer
-          }
-        var placeholderFrames = [ObjectIdentifier: CGRect]()
-        // Radian draws loaded favicons and fallback globes in separate planes.
-        // Pinned tiles nest these planes inside the glass content view.
-        do {
-          let roots = ([row] + row.subviews).compactMap { $0.layer }
-          for root in roots {
-            for plane in root.sublayers ?? [] where plane.bounds.width == row.bounds.width {
-              guard let glyph = plane.sublayers?.first,
-                glyph.bounds.width == 16, glyph.bounds.height == 16,
-                abs(glyph.frame.midY - plane.bounds.midY) < 1,
-                glyph.contents != nil || glyph.mask != nil
-                  || decorated[ObjectIdentifier(glyph)] != nil
-              else { continue }
-              // The globe uses its own mask, which Radian updates on selection.
-              // Suppress its dedicated plane instead, leaving the symbol untouched.
-              if glyph.contents == nil, glyph.mask != nil, plane.sublayers?.count == 1,
-                let parent = plane.superlayer
-              {
-                placeholderFrames[ObjectIdentifier(plane)] = plane.convert(glyph.frame, to: parent)
-                layers.append(plane)
-              } else {
-                layers.append(glyph)
-              }
-            }
-          }
-        }
-        for case let l? in layers where l.superlayer != nil && l.bounds.width > 0 {
-          let k = ObjectIdentifier(l)
-          guard seen.insert(k).inserted else { continue }
-          if decorated[k]?.value != v || decorated[k]?.target !== l
-            || decorated[k]?.blank !== l.mask || decorated[k]?.cover.superlayer !== l.superlayer
-          {
-            decorated[k]?.remove()
-
-            decorated[k] = Decoration(l, v)
-          }
-          if let d = decorated[k] {
-            d.list = view
-            let frame = placeholderFrames[k] ?? l.frame
-            if d.cover.frame != frame { d.cover.frame = frame }
-            if d.cover.isHidden != l.isHidden { d.cover.isHidden = l.isHidden }
-          }
-        }
+        let (layers, placeholderFrames) = faviconLayers(in: row)
+        decorate(layers, placeholderFrames, v, in: view, seen: &seen)
       }
     }
     func stale(_ list: NSView?) -> Bool {
