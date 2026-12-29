@@ -19,13 +19,16 @@ static NSString *Verify(RTPatch *patch) {
 
 static void Watch(RTPatch *patch, const char *name, SEL selector) {
     Class listClass = RTClass(RTRadianTabList);
+    Class rowClass = RTClass(RTRadianTabRow);
     __block void (*original)(id, SEL);
     original = (void *)RTHook(name, selector, imp_implementationWithBlock(^(NSView *view) {
         original(view, selector);
         if (!patch->on) return;
         NSView *list = view;
         while (list && ![list isKindOfClass:listClass]) list = list.superview;
-        if (list) [RTIconPicker invalidateList:list];
+        if (!list) return;
+        if ([view isKindOfClass:rowClass]) [RTIconPicker syncRow:view inList:list];
+        [RTIconPicker invalidateList:list];
     }));
 }
 
@@ -50,10 +53,20 @@ static void Apply(RTPatch *patch) {
     [RTIconPicker setActive:patch->on];
     if (patch->on) RTIconPicker.refreshLists();
 }
+static void ApplyTileTint(RTPatch *patch) {
+    [RTIconPicker setTileTint:patch->on];
+    if (patch->on && RTIconPicker.refreshLists) RTIconPicker.refreshLists();
+}
 RT_PATCH(IconPicker) {
  .key = @"dooPicker", .order = 35, .title = @"Icon Picker", .section = @"Sidebar",
  .detail = @"Right-click a tab and choose Change Icon, or Option-click a tab or folder.",
  .color = RTColorBlue, .glyph = @"<circle cx='22' cy='22' r='13'/><path d='M16 22H28M22 16V28'/>",
  .classes = RTClasses(RTRadianTabList, RTRadianTabRow, RTRadianFolderRow),
  .install = Install, .apply = Apply, .verify = Verify,
+};
+RT_PATCH(IconPickerTileTint) {
+ .key = @"dooTileTint", .order = 36, .title = @"Tint Tile Backgrounds", .section = @"Sidebar",
+ .detail = @"Adds a subtle tint from the selected tile’s icon or favicon.",
+ .partOf = @"dooPicker", .onByDefault = YES,
+ .apply = ApplyTileTint,
 };

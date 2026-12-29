@@ -23,10 +23,111 @@ private enum Art {
     cache.countLimit = 96
     return cache
   }()
+  private static let faviconColors: NSCache<AnyObject, NSColor> = {
+    let cache = NSCache<AnyObject, NSColor>()
+    cache.countLimit = 128
+    return cache
+  }()
+  private static let noColor = NSColor.clear
   static func trim() {
     cache.removeAllObjects()
+    faviconColors.removeAllObjects()
     pageIndex = -1
     page = []
+  }
+  static func cgImage(from contents: Any?) -> CGImage? {
+    guard let contents else { return nil }
+    let obj = contents as AnyObject
+    if CFGetTypeID(obj) == CGImage.typeID { return (obj as! CGImage) }
+    if let img = obj as? NSImage {
+      return img.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+    return nil
+  }
+  static func dominantColor(of image: CGImage) -> NSColor? {
+    if let hit = faviconColors.object(forKey: image) {
+      return hit === noColor ? nil : hit
+    }
+    let size = 16
+    guard
+      let ctx = CGContext(
+        data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ),
+      let ptr = ctx.data?.assumingMemoryBound(to: UInt8.self)
+    else { return nil }
+    ctx.interpolationQuality = .medium
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+    let buckets = 12
+    var weights = [Double](repeating: 0, count: buckets)
+    var rSum = [Double](repeating: 0, count: buckets)
+    var gSum = [Double](repeating: 0, count: buckets)
+    var bSum = [Double](repeating: 0, count: buckets)
+    var totalWeight = 0.0
+
+    for i in 0..<(size * size) {
+      let o = i * 4
+      let a = Double(ptr[o + 3]) / 255.0
+      guard a > 0.25 else { continue }
+      let r = min(1, Double(ptr[o]) / 255.0 / a)
+      let g = min(1, Double(ptr[o + 1]) / 255.0 / a)
+      let b = min(1, Double(ptr[o + 2]) / 255.0 / a)
+      let hi = max(r, g, b), lo = min(r, g, b)
+      let delta = hi - lo
+      let s = hi > 0 ? delta / hi : 0
+      let v = hi
+      // Skip near-white, near-black, and neutral grayscale pixels.
+      guard s > 0.18, v > 0.12 else { continue }
+      var h: Double
+      if hi == r {
+        h = ((g - b) / delta).truncatingRemainder(dividingBy: 6)
+        if h < 0 { h += 6 }
+      } else if hi == g {
+        h = (b - r) / delta + 2
+      } else {
+        h = (r - g) / delta + 4
+      }
+      let bucket = min(buckets - 1, max(0, Int((h / 6.0) * Double(buckets))))
+      let w = a * (s * s) * (0.4 + 0.6 * min(1, v / 0.85))
+      weights[bucket] += w
+      rSum[bucket] += r * w
+      gSum[bucket] += g * w
+      bSum[bucket] += b * w
+      totalWeight += w
+    }
+
+    guard totalWeight > 0.35,
+      let best = weights.indices.max(by: { weights[$0] < weights[$1] }),
+      weights[best] > 0
+    else {
+      faviconColors.setObject(noColor, forKey: image)
+      return nil
+    }
+    let w = weights[best]
+    let color = NSColor(
+      srgbRed: rSum[best] / w, green: gSum[best] / w, blue: bSum[best] / w, alpha: 1)
+    faviconColors.setObject(color, forKey: image)
+    return color
+  }
+  static func chromatic(_ raw: NSColor?) -> NSColor? {
+    guard let srgb = raw?.usingColorSpace(.sRGB), srgb.saturationComponent >= 0.12 else {
+      return nil
+    }
+    return srgb
+  }
+  static func tileTintColor(_ base: NSColor, dark: Bool, selected: Bool, glass: Bool) -> NSColor {
+    let h = base.hueComponent
+    let s = min(0.85, max(0.32, base.saturationComponent))
+    let b = dark ? max(0.62, min(0.95, base.brightnessComponent)) : max(0.55, min(0.94, base.brightnessComponent))
+    let alpha: CGFloat
+    if glass {
+      alpha = dark ? (selected ? 0.30 : 0.22) : (selected ? 0.26 : 0.19)
+    } else {
+      alpha = dark ? (selected ? 0.22 : 0.16) : (selected ? 0.18 : 0.13)
+    }
+    return NSColor(hue: h, saturation: s, brightness: b, alpha: alpha)
   }
   private static func svg(_ key: String) -> String {
     var index = 0
@@ -63,7 +164,45 @@ private enum Art {
       srgbRed: CGFloat(v >> 16) / 255, green: CGFloat((v >> 8) & 255) / 255,
       blue: CGFloat(v & 255) / 255, alpha: 1)
   }
-  // Keep the source swatch intact and adjust only the displayed glyph.
+  static func hsvToRGB(_ h: Double, _ s: Double, _ v: Double) -> (Double, Double, Double) {
+    let h6 = (h.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1) * 6
+    let i = Int(h6)
+    let f = h6 - Double(i)
+    let p = v * (1 - s)
+    let q = v * (1 - s * f)
+    let t = v * (1 - s * (1 - f))
+    switch i % 6 {
+    case 0: return (v, t, p)
+    case 1: return (q, v, p)
+    case 2: return (p, v, t)
+    case 3: return (p, q, v)
+    case 4: return (t, p, v)
+    default: return (v, p, q)
+    }
+  }
+  static func rgbToHSV(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+    let hi = max(r, g, b), lo = min(r, g, b)
+    let d = hi - lo
+    let s = hi > 0 ? d / hi : 0
+    var h = 0.0
+    if d > 0 {
+      if hi == r {
+        h = ((g - b) / d).truncatingRemainder(dividingBy: 6)
+        if h < 0 { h += 6 }
+      } else if hi == g {
+        h = (b - r) / d + 2
+      } else {
+        h = (r - g) / d + 4
+      }
+      h /= 6
+    }
+    return (h, s, hi)
+  }
+  static func srgbColor(hue: Double, saturation: Double, brightness: Double) -> NSColor {
+    let (r, g, b) = hsvToRGB(hue, saturation, brightness)
+    return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+  }
+  // Keep the chosen color faithful; only nudge colors that would disappear on the surface.
   static func legible(_ source: String, dark: Bool) -> String {
     let c = color(source)
     let channels = [Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent)]
@@ -74,7 +213,7 @@ private enum Art {
     for i in 0...20 {
       let t = Double(i) / 20
       let rgb = channels.map { $0 * (1 - t) + (dark ? t : 0) }
-      if dark ? luminance(rgb) >= 0.25 : luminance(rgb) <= 0.22 {
+      if dark ? luminance(rgb) >= 0.06 : luminance(rgb) <= 0.72 {
         return rgb.map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined()
       }
     }
@@ -110,39 +249,93 @@ private struct Spectrum: View {
   init(tint: Binding<Color>) {
     _tint = tint
     let c = NSColor(tint.wrappedValue).usingColorSpace(.sRGB) ?? .systemBlue
-    _hue = State(initialValue: c.hueComponent)
-    _saturation = State(initialValue: c.saturationComponent)
-    _brightness = State(initialValue: c.brightnessComponent)
+    let (h, s, v) = Art.rgbToHSV(
+      Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent))
+    _hue = State(initialValue: h)
+    _saturation = State(initialValue: s)
+    _brightness = State(initialValue: v)
   }
-  func update() { tint = Color(hue: hue, saturation: saturation, brightness: brightness) }
+  func update() {
+    tint = Color(nsColor: Art.srgbColor(hue: hue, saturation: saturation, brightness: brightness))
+  }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @GestureState private var draggingColor = false
   @GestureState private var draggingHue = false
 
-  private func marker(_ dragging: Bool) -> some View {
-    Circle().strokeBorder(.white.opacity(0.9), lineWidth: 2)
+  private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+  private static var cachedHue = -1.0
+  private static var cachedSB: CGImage?
+  private static let hueImage: CGImage? = {
+    let w = 256
+    var pixels = [UInt8](repeating: 255, count: w * 4)
+    for x in 0..<w {
+      let (r, g, b) = Art.hsvToRGB(Double(x) / Double(w - 1), 1, 1)
+      let i = x * 4
+      pixels[i] = UInt8((r * 255).rounded())
+      pixels[i + 1] = UInt8((g * 255).rounded())
+      pixels[i + 2] = UInt8((b * 255).rounded())
+    }
+    guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+    return CGImage(
+      width: w, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+      space: srgbSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+      provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }()
+  private func sbImage(hue: Double) -> CGImage? {
+    if abs(hue - Self.cachedHue) < 0.0001, let hit = Self.cachedSB { return hit }
+    let size = 96
+    var pixels = [UInt8](repeating: 255, count: size * size * 4)
+    for y in 0..<size {
+      let v = 1 - Double(y) / Double(size - 1)
+      for x in 0..<size {
+        let s = Double(x) / Double(size - 1)
+        let (r, g, b) = Art.hsvToRGB(hue, s, v)
+        let i = (y * size + x) * 4
+        pixels[i] = UInt8((r * 255).rounded())
+        pixels[i + 1] = UInt8((g * 255).rounded())
+        pixels[i + 2] = UInt8((b * 255).rounded())
+      }
+    }
+    guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+    let img = CGImage(
+      width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+      space: Self.srgbSpace,
+      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+      provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    Self.cachedHue = hue
+    Self.cachedSB = img
+    return img
+  }
+
+  private func marker(_ fill: Color, _ dragging: Bool) -> some View {
+    Circle().fill(fill)
+      .overlay(Circle().strokeBorder(.white.opacity(0.95), lineWidth: 2))
       .frame(width: 22, height: 22)
-      .glassEffect(.clear, in: Circle())
-      .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+      .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
       .scaleEffect(dragging && !reduceMotion ? 1.22 : 1)
       .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: dragging)
       .allowsHitTesting(false)
   }
   var body: some View {
+    let selected = Color(
+      nsColor: Art.srgbColor(hue: hue, saturation: saturation, brightness: brightness))
+    let pureHue = Color(nsColor: Art.srgbColor(hue: hue, saturation: 1, brightness: 1))
     VStack(spacing: 16) {
       GeometryReader { g in
-        LinearGradient(
-          colors: [.white, Color(hue: hue, saturation: 1, brightness: 1)], startPoint: .leading,
-          endPoint: .trailing
-        )
-        .overlay(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
+        Group {
+          if let img = sbImage(hue: hue) {
+            Image(decorative: img, scale: 1).resizable()
+          } else {
+            Rectangle().fill(selected)
+          }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
           RoundedRectangle(cornerRadius: 15, style: .continuous)
             .strokeBorder(.white.opacity(0.22), lineWidth: 1)
         )
         .overlay(
-          marker(draggingColor).position(
+          marker(selected, draggingColor).position(
             x: saturation * g.size.width, y: (1 - brightness) * g.size.height)
         )
         .contentShape(Rectangle()).gesture(
@@ -155,11 +348,15 @@ private struct Spectrum: View {
             })
       }
       GeometryReader { g in
-        LinearGradient(
-          colors: (0...12).map { Color(hue: Double($0) / 12, saturation: 1, brightness: 1) },
-          startPoint: .leading, endPoint: .trailing
-        )
-        .clipShape(Capsule()).overlay(marker(draggingHue).position(x: hue * g.size.width, y: 8))
+        Group {
+          if let img = Self.hueImage {
+            Image(decorative: img, scale: 1).resizable()
+          } else {
+            Rectangle().fill(pureHue)
+          }
+        }
+        .clipShape(Capsule())
+        .overlay(marker(pureHue, draggingHue).position(x: hue * g.size.width, y: 8))
         .contentShape(Rectangle()).gesture(
           DragGesture(minimumDistance: 0)
             .updating($draggingHue) { _, active, _ in active = true }
@@ -707,6 +904,226 @@ private final class Decoration {
   }
 }
 
+private final class TileTint {
+  weak var list: NSView?
+  weak var row: NSView?
+  private weak var glass: NSGlassEffectView?
+  private var savedTint: NSColor?
+  private var didTintGlass = false
+  private let backdrop = CALayer()
+  private var observedIDs: [ObjectIdentifier] = []
+  private var faviconChanges: [NSKeyValueObservation] = []
+  private var appliedGlassTint: NSColor?
+  private var appliedBackdropColor: CGColor?
+
+  init(_ row: NSView) {
+    self.row = row
+    self.glass = child(row, "tileGlass") as? NSGlassEffectView
+    backdrop.actions = [
+      "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+      "backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(),
+      "opacity": NSNull(), "sublayers": NSNull(),
+    ]
+    backdrop.cornerCurve = .continuous
+  }
+
+  private func clearGlassTint() {
+    guard didTintGlass else { return }
+    if let glass, glass.tintColor != savedTint { glass.tintColor = savedTint }
+    didTintGlass = false
+    savedTint = nil
+    appliedGlassTint = nil
+  }
+
+  func observeFavicons(_ layers: [CALayer?], onChange: @escaping () -> Void) {
+    var seen = Set<ObjectIdentifier>()
+    let unique = layers.compactMap { $0 }.filter { seen.insert(ObjectIdentifier($0)).inserted }
+    let ids = unique.map(ObjectIdentifier.init)
+    guard ids != observedIDs else { return }
+    faviconChanges.forEach { $0.invalidate() }
+    faviconChanges.removeAll()
+    observedIDs = ids
+    for layer in unique {
+      faviconChanges.append(layer.observe(\.contents, options: []) { _, _ in onChange() })
+      faviconChanges.append(layer.observe(\.isHidden, options: []) { _, _ in onChange() })
+    }
+  }
+
+  func update(color: NSColor?, dark: Bool, selected: Bool) {
+    guard let row else { return }
+    guard selected else {
+      clearGlassTint()
+      backdrop.removeFromSuperlayer()
+      appliedBackdropColor = nil
+      return
+    }
+    let base = Art.chromatic(color)
+    let useGlass = glass != nil && glass?.isHidden == false && (glass?.alphaValue ?? 0) > 0.01
+
+    if useGlass, let glass {
+      backdrop.removeFromSuperlayer()
+      appliedBackdropColor = nil
+      guard let base else {
+        clearGlassTint()
+        return
+      }
+      if !didTintGlass {
+        savedTint = glass.tintColor
+        didTintGlass = true
+      }
+      let targetTint = Art.tileTintColor(base, dark: dark, selected: selected, glass: true)
+      if appliedGlassTint != targetTint || glass.tintColor != targetTint {
+        glass.tintColor = targetTint
+        appliedGlassTint = targetTint
+      }
+      return
+    }
+
+    clearGlassTint()
+
+    guard let base else {
+      backdrop.removeFromSuperlayer()
+      appliedBackdropColor = nil
+      return
+    }
+
+    let surface = child(row, "surface") as? CALayer
+    let selectionFill = child(row, "selectionFill") as? CALayer
+    let tileBorder = child(row, "tileBorder") as? CALayer
+    let reference = [selectionFill, surface, tileBorder].compactMap { $0 }.first {
+      !$0.bounds.isEmpty
+    }
+    guard let host = reference?.superlayer ?? row.layer else { return }
+    let frame = reference?.frame ?? row.bounds
+    guard !frame.isEmpty else { return }
+
+    if backdrop.superlayer !== host {
+      backdrop.removeFromSuperlayer()
+      if let reference, reference !== tileBorder {
+        host.insertSublayer(backdrop, above: reference)
+      } else if let tileBorder, tileBorder.superlayer === host {
+        host.insertSublayer(backdrop, below: tileBorder)
+      } else {
+        host.insertSublayer(backdrop, at: 0)
+      }
+    }
+    let radius = (reference?.cornerRadius ?? 0) > 0 ? reference!.cornerRadius : 12
+    backdrop.frame = frame
+    backdrop.cornerRadius = radius
+    let cg = Art.tileTintColor(base, dark: dark, selected: selected, glass: false).cgColor
+    if appliedBackdropColor != cg {
+      backdrop.backgroundColor = cg
+      appliedBackdropColor = cg
+    }
+  }
+
+  func remove() {
+    faviconChanges.forEach { $0.invalidate() }
+    faviconChanges.removeAll()
+    observedIDs.removeAll()
+    clearGlassTint()
+    appliedBackdropColor = nil
+    backdrop.removeFromSuperlayer()
+  }
+}
+
+private final class LoadingBarStyle {
+  weak var list: NSView?
+  weak var bar: CALayer?
+  private let originalColor: CGColor?
+  private let originalShapeColor: CGColor?
+  private let originalGradientColors: [Any]?
+  private let originalRadius: CGFloat
+  private let originalCurve: CALayerCornerCurve
+  private let originalMasks: Bool
+  private var appliedColor: CGColor?
+  private var desiredColor: CGColor?
+  private var updating = false
+  private var observations: [NSKeyValueObservation] = []
+
+  init(_ bar: CALayer) {
+    self.bar = bar
+    originalColor = bar.backgroundColor
+    originalShapeColor = (bar as? CAShapeLayer)?.fillColor
+    originalGradientColors = (bar as? CAGradientLayer)?.colors
+    originalRadius = bar.cornerRadius
+    originalCurve = bar.cornerCurve
+    originalMasks = bar.masksToBounds
+    observations.append(bar.observe(\.bounds, options: []) { [weak self] _, _ in self?.reapply() })
+    observations.append(
+      bar.observe(\.backgroundColor, options: []) { [weak self] _, _ in self?.reapply() })
+    if let shape = bar as? CAShapeLayer {
+      observations.append(
+        shape.observe(\.fillColor, options: []) { [weak self] _, _ in self?.reapply() })
+    }
+    if let gradient = bar as? CAGradientLayer {
+      observations.append(
+        gradient.observe(\.colors, options: []) { [weak self] _, _ in self?.reapply() })
+    }
+  }
+
+  private func reapply() {
+    guard !updating, let bar else { return }
+    updating = true
+    defer { updating = false }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if bar.bounds.height > 0 {
+      let radius = bar.bounds.height / 2
+      if bar.cornerRadius != radius { bar.cornerRadius = radius }
+      if bar.cornerCurve != .circular { bar.cornerCurve = .circular }
+      if !bar.masksToBounds { bar.masksToBounds = true }
+    }
+    if let desiredColor {
+      if let gradient = bar as? CAGradientLayer {
+        let stops = Array(repeating: desiredColor, count: max(2, gradient.colors?.count ?? 2))
+        gradient.colors = stops
+      } else if let shape = bar as? CAShapeLayer {
+        if shape.fillColor != desiredColor { shape.fillColor = desiredColor }
+      } else if bar.backgroundColor != desiredColor {
+        bar.backgroundColor = desiredColor
+      }
+      appliedColor = desiredColor
+    } else if appliedColor != nil {
+      restoreColor(on: bar)
+      appliedColor = nil
+    }
+    CATransaction.commit()
+  }
+
+  private func restoreColor(on bar: CALayer) {
+    if let gradient = bar as? CAGradientLayer {
+      gradient.colors = originalGradientColors
+    } else if let shape = bar as? CAShapeLayer {
+      shape.fillColor = originalShapeColor
+    } else {
+      bar.backgroundColor = originalColor
+    }
+  }
+
+  func update(color: NSColor?) {
+    desiredColor = Art.chromatic(color)?.cgColor
+    reapply()
+  }
+
+  func remove() {
+    observations.forEach { $0.invalidate() }
+    observations.removeAll()
+    guard let bar else { return }
+    updating = true
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if appliedColor != nil { restoreColor(on: bar) }
+    bar.cornerRadius = originalRadius
+    bar.cornerCurve = originalCurve
+    bar.masksToBounds = originalMasks
+    CATransaction.commit()
+    updating = false
+    appliedColor = nil
+    desiredColor = nil
+  }
+}
+
 @objc(RTIconPicker) final class IconPicker: NSObject {
   private static var menuObserver: NSObjectProtocol?
   private static weak var contextRow: NSView?
@@ -846,7 +1263,10 @@ private final class Decoration {
 
   // A layout pass can touch dozens of rows. Reconcile each affected list once.
   @objc static func invalidateList(_ list: NSView) {
-    guard monitor != nil, !choices.isEmpty || !decorated.isEmpty || !tintedFolders.isEmpty else {
+    guard monitor != nil,
+      tileTintEnabled || !choices.isEmpty || !decorated.isEmpty || !tintedFolders.isEmpty
+        || !tintedTiles.isEmpty || !tintedBars.isEmpty
+    else {
       return
     }
     pending.add(list)
@@ -860,9 +1280,97 @@ private final class Decoration {
       refresh(lists)
     }
   }
+  private static var tileTintEnabled = false
+  private static var syncingRow = false
+  private static let tileCache = NSMapTable<NSView, NSString>.weakToStrongObjects()
   private static var choices = prefs.dictionary(forKey: "dooItems") as? [String: [String]] ?? [:]
   private static var tintedFolders = [ObjectIdentifier: FolderTint]()
+  private static var tintedTiles = [ObjectIdentifier: TileTint]()
+  private static var tintedBars = [ObjectIdentifier: LoadingBarStyle]()
   private static var decorated = [ObjectIdentifier: Decoration]()
+  private static func tileID(for row: NSView, in list: NSView) -> String? {
+    if let cached = tileCache.object(forKey: row) as String? { return cached }
+    for (k, v) in pairs(child(list, "tiles")) where (v as? NSView) === row {
+      let item = Mirror(reflecting: k).children.first?.value
+      if let id = text(item as? UUID ?? raw(item) as? UUID) {
+        tileCache.setObject(id as NSString, forKey: row)
+        return id
+      }
+      break
+    }
+    return nil
+  }
+  private static func applyLoadingBar(
+    _ row: NSView, stored: [String]?, color: NSColor?, dark: Bool, in view: NSView
+  ) -> ObjectIdentifier? {
+    guard let bar = child(child(row, "loading"), "bar") as? CALayer else { return nil }
+    let barKey = ObjectIdentifier(bar)
+    let style = tintedBars[barKey] ?? {
+      let created = LoadingBarStyle(bar)
+      tintedBars[barKey] = created
+      return created
+    }()
+    style.list = view
+    let barColor = stored.map { Art.color(Art.legible($0[1], dark: dark)) } ?? color
+    style.update(color: barColor)
+    return barKey
+  }
+  @objc(syncRow:inList:) static func syncRow(_ row: NSView, in list: NSView) {
+    guard monitor != nil, tileTintEnabled, !syncingRow, row.window != nil else { return }
+    syncingRow = true
+    defer { syncingRow = false }
+    let key = ObjectIdentifier(row)
+    guard let id = tileID(for: row, in: list) else { return }
+    let dark = row.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let stored = choices[id].flatMap { $0.count == 2 ? $0 : nil }
+    let (layers, _) = faviconLayers(in: row)
+    let color = stored.map { Art.color($0[1]) }
+      ?? (activeFavicon(from: layers)?.1 ?? fallbackFaviconImage(in: row)).flatMap {
+        Art.dominantColor(of: $0)
+      }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    _ = applyLoadingBar(row, stored: stored, color: color, dark: dark, in: list)
+    if RTBool(row, "isSelected") {
+      applyTileTint(row, stored: stored, layers: layers, color: color, dark: dark, in: list)
+    } else if let existing = tintedTiles.removeValue(forKey: key) {
+      existing.remove()
+    }
+    CATransaction.commit()
+  }
+  private static func applyTileTint(
+    _ row: NSView, stored: [String]?, layers: [CALayer?], color: NSColor?, dark: Bool,
+    in view: NSView
+  ) {
+    let rowKey = ObjectIdentifier(row)
+    let tint = tintedTiles[rowKey] ?? {
+      let created = TileTint(row)
+      tintedTiles[rowKey] = created
+      return created
+    }()
+    tint.list = view
+    if stored != nil {
+      tint.observeFavicons([], onChange: {})
+      tint.update(color: color, dark: dark, selected: true)
+    } else {
+      tint.observeFavicons(layers) { [weak view] in
+        if let view { invalidateList(view) }
+      }
+      tint.update(color: color, dark: dark, selected: true)
+    }
+  }
+  @objc static func setTileTint(_ enabled: Bool) {
+    tileTintEnabled = enabled
+    if !enabled {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      tintedTiles.values.forEach { $0.remove() }
+      tintedTiles.removeAll()
+      tintedBars.values.forEach { $0.remove() }
+      tintedBars.removeAll()
+      CATransaction.commit()
+    }
+  }
   @objc static func setActive(_ active: Bool) {
     if let monitor {
       NSEvent.removeMonitor(monitor)
@@ -881,6 +1389,11 @@ private final class Decoration {
     decorated.removeAll()
     tintedFolders.values.forEach { $0.remove() }
     tintedFolders.removeAll()
+    tintedTiles.values.forEach { $0.remove() }
+    tintedTiles.removeAll()
+    tintedBars.values.forEach { $0.remove() }
+    tintedBars.removeAll()
+    tileCache.removeAllObjects()
     guard active else { return }
     menuObserver = NotificationCenter.default.addObserver(
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
@@ -902,7 +1415,7 @@ private final class Decoration {
         root.superview?.convert(e.locationInWindow, from: nil) ?? e.locationInWindow)
       while let row = hit {
         if NSStringFromClass(type(of: row)) == "Radian.SidebarTabListView" {
-          for (view, id, folder) in items(row)
+          for (view, id, folder, _) in items(row)
           where view.bounds.contains(view.convert(e.locationInWindow, from: nil)) {
             if context {
               if folder {
@@ -924,14 +1437,15 @@ private final class Decoration {
     }
 
   }
-  private static func items(_ list: NSView) -> [(NSView, String, Bool)] {
-    var result = [(NSView, String, Bool)]()
+  private static func items(_ list: NSView) -> [(NSView, String, Bool, Bool)] {
+    var result = [(NSView, String, Bool, Bool)]()
     for group in ["folderRows", "rows", "tiles"] {
       for (key, v) in pairs(child(list, group)) {
         let folder = group == "folderRows"
+        let tile = group == "tiles"
         let item: Any? = folder ? key : Mirror(reflecting: key).children.first?.value
         if let id = text(item as? UUID ?? raw(item) as? UUID), let view = v as? NSView {
-          result.append((view, id, folder))
+          result.append((view, id, folder, tile))
         }
       }
     }
@@ -960,18 +1474,75 @@ private final class Decoration {
     p.contentViewController = NSHostingController(rootView: panel)
     p.show(relativeTo: row.bounds, of: row, preferredEdge: .maxX)
   }
+  private static func faviconLayers(in row: NSView) -> (layers: [CALayer?], placeholders: [ObjectIdentifier: CGRect]) {
+    var layers =
+      ["pageFavicon", "savedFavicon", "markFavicon"].map { key -> CALayer? in
+        let object = child(row, key)
+        if let image = child(object, "image") as? CALayer { return image }
+        return child(object, "presence") as? CALayer ?? object as? CALayer
+      }
+    var placeholderFrames = [ObjectIdentifier: CGRect]()
+    // Radian draws loaded favicons and fallback globes in separate planes.
+    // Pinned tiles nest these planes inside the glass content view.
+    let roots = ([row] + row.subviews).compactMap { $0.layer }
+    for root in roots {
+      for plane in root.sublayers ?? [] where plane.bounds.width == row.bounds.width {
+        guard let glyph = plane.sublayers?.first,
+          glyph.bounds.width == 16, glyph.bounds.height == 16,
+          abs(glyph.frame.midY - plane.bounds.midY) < 1,
+          glyph.contents != nil || glyph.mask != nil
+            || decorated[ObjectIdentifier(glyph)] != nil
+        else { continue }
+        // The globe uses its own mask, which Radian updates on selection.
+        // Suppress its dedicated plane instead, leaving the symbol untouched.
+        if glyph.contents == nil, glyph.mask != nil, plane.sublayers?.count == 1,
+          let parent = plane.superlayer
+        {
+          placeholderFrames[ObjectIdentifier(plane)] = plane.convert(glyph.frame, to: parent)
+          layers.append(plane)
+        } else {
+          layers.append(glyph)
+        }
+      }
+    }
+    return (layers, placeholderFrames)
+  }
+  private static func activeFavicon(from layers: [CALayer?]) -> (CALayer, CGImage)? {
+    for case let layer? in layers where !layer.isHidden && layer.opacity > 0.01 {
+      if let img = Art.cgImage(from: layer.contents) { return (layer, img) }
+    }
+    return nil
+  }
+  private static func fallbackFaviconImage(in row: NSView) -> CGImage? {
+    if let shown = child(child(row, "pageFavicon"), "shownImage"),
+      let img = Art.cgImage(from: shown)
+    {
+      return img
+    }
+    if let fav = child(child(row, "tab"), "_favicon"),
+      let img = Art.cgImage(from: child(fav, "_image"))
+    {
+      return img
+    }
+    return nil
+  }
   private static func refresh(_ lists: [NSView]) {
-    guard !choices.isEmpty || !decorated.isEmpty || !tintedFolders.isEmpty else { return }
+    guard
+      tileTintEnabled || !choices.isEmpty || !decorated.isEmpty || !tintedFolders.isEmpty
+        || !tintedTiles.isEmpty || !tintedBars.isEmpty
+    else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     var seen = Set<ObjectIdentifier>()
+    var seenTiles = Set<ObjectIdentifier>()
+    var seenBars = Set<ObjectIdentifier>()
     let changed = Set(lists.map(ObjectIdentifier.init))
     for view in lists where view.window != nil {
-      for (row, id, folder) in items(view) {
-        guard let stored = choices[id], stored.count == 2 else { continue }
+      for (row, id, folder, tile) in items(view) {
+        let stored = choices[id].flatMap { $0.count == 2 ? $0 : nil }
         if folder {
-          guard let layer = child(row, "iconLayer") as? CALayer else { continue }
+          guard let stored, let layer = child(row, "iconLayer") as? CALayer else { continue }
           let open = child(row, "expanded") as? Bool ?? false
           let key = ObjectIdentifier(layer)
           seen.insert(key)
@@ -984,40 +1555,30 @@ private final class Decoration {
           tintedFolders[key]?.update(open: open, scale: row.window?.backingScaleFactor)
           continue
         }
+        guard stored != nil || (tile && tileTintEnabled) else { continue }
         let dark = row.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let v = [stored[0], Art.legible(stored[1], dark: dark)]
-        var layers =
-          ["pageFavicon", "savedFavicon", "markFavicon"].map { key -> CALayer? in
-            let object = child(row, key)
-            if let image = child(object, "image") as? CALayer { return image }
-            return child(object, "presence") as? CALayer ?? object as? CALayer
-          }
-        var placeholderFrames = [ObjectIdentifier: CGRect]()
-        // Radian draws loaded favicons and fallback globes in separate planes.
-        // Pinned tiles nest these planes inside the glass content view.
-        do {
-          let roots = ([row] + row.subviews).compactMap { $0.layer }
-          for root in roots {
-            for plane in root.sublayers ?? [] where plane.bounds.width == row.bounds.width {
-              guard let glyph = plane.sublayers?.first,
-                glyph.bounds.width == 16, glyph.bounds.height == 16,
-                abs(glyph.frame.midY - plane.bounds.midY) < 1,
-                glyph.contents != nil || glyph.mask != nil
-                  || decorated[ObjectIdentifier(glyph)] != nil
-              else { continue }
-              // The globe uses its own mask, which Radian updates on selection.
-              // Suppress its dedicated plane instead, leaving the symbol untouched.
-              if glyph.contents == nil, glyph.mask != nil, plane.sublayers?.count == 1,
-                let parent = plane.superlayer
-              {
-                placeholderFrames[ObjectIdentifier(plane)] = plane.convert(glyph.frame, to: parent)
-                layers.append(plane)
-              } else {
-                layers.append(glyph)
-              }
+        let (layers, placeholderFrames) = faviconLayers(in: row)
+        if tile && tileTintEnabled {
+          tileCache.setObject(id as NSString, forKey: row)
+          let color = stored.map { Art.color($0[1]) }
+            ?? (activeFavicon(from: layers)?.1 ?? fallbackFaviconImage(in: row)).flatMap {
+              Art.dominantColor(of: $0)
             }
+          if let barKey = applyLoadingBar(
+            row, stored: stored, color: color, dark: dark, in: view)
+          {
+            seenBars.insert(barKey)
+          }
+          let rowKey = ObjectIdentifier(row)
+          if RTBool(row, "isSelected") {
+            seenTiles.insert(rowKey)
+            applyTileTint(row, stored: stored, layers: layers, color: color, dark: dark, in: view)
+          } else if let existing = tintedTiles.removeValue(forKey: rowKey) {
+            existing.remove()
           }
         }
+        guard let stored else { continue }
+        let v = [stored[0], Art.legible(stored[1], dark: dark)]
         for case let l? in layers where l.superlayer != nil && l.bounds.width > 0 {
           let k = ObjectIdentifier(l)
           guard seen.insert(k).inserted else { continue }
@@ -1046,6 +1607,12 @@ private final class Decoration {
     }
     for k in decorated.keys.filter({ !seen.contains($0) && stale(decorated[$0]?.list) }) {
       decorated.removeValue(forKey: k)?.remove()
+    }
+    for k in tintedTiles.keys.filter({ !seenTiles.contains($0) && stale(tintedTiles[$0]?.list) }) {
+      tintedTiles.removeValue(forKey: k)?.remove()
+    }
+    for k in tintedBars.keys.filter({ !seenBars.contains($0) && stale(tintedBars[$0]?.list) }) {
+      tintedBars.removeValue(forKey: k)?.remove()
     }
   }
 }
