@@ -11,7 +11,7 @@ import Foundation
             Website.resolve(input.lowercased(), sites: websites, aliases: saved, infer: tab)
         }
 
-        for word in ["Y", "yo", "U", "yt"] {
+        for word in ["Y", "yo", "yt"] {
             precondition(lookup(word) == 0)
             precondition(lookup(word, tab: false) == nil)
         }
@@ -22,11 +22,11 @@ import Foundation
         precondition(lookup("work", saved: aliases, tab: false) == 1)
         precondition(lookup("yt", saved: aliases) == 0)
         precondition(lookup("u", saved: ["mail": ["u"], "video": ["u"]]) == nil)
-        for word in ["", "you", "hello world", "x", "inbox", "fastmail", "youtube", "youtube.com"] {
+        for word in ["", "u", "you", "hello world", "x", "inbox", "fastmail", "youtube", "youtube.com"] {
             precondition(lookup(word) == nil)
         }
         precondition(lookup("inbox", saved: ["video": ["inbox"]]) == nil)
-        precondition(video.hints(in: sites, aliases: aliases) == ["y", "yt", "u"])
+        precondition(video.hints(in: sites, aliases: aliases) == ["y", "yt"])
         print("✓ unique Tab shortcuts, explicit overrides, conflicts and ordinary input")
     }
 }

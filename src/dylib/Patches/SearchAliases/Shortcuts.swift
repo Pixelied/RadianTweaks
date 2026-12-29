@@ -32,7 +32,6 @@ struct Website {
             }
         }
         if (2...4).contains(initials.count) { result.append(initials.lowercased()) }
-        if lower.hasPrefix("you") { result.append("u") }
         return result
     }
 

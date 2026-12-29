@@ -34,9 +34,9 @@ In **Tweaks → Sidebar**, open **Tab Hover Previews** and turn it on. Choose wh
 
 ## Smart Search Shortcuts
 
-Turn on **Smart Search Shortcuts** in **Tweaks → Websites**. For a site named **YouTube**, try `y`, `yo`, `yt` or `u`, then press **Tab** and type your query. The editor shows which shortcuts are available. Radian’s Tab activation must be on. A space after a suggested shortcut keeps ordinary typing intact.
+Turn on **Smart Search Shortcuts** in **Tweaks → Websites**. For a site named **YouTube**, try `y`, `yo` or `yt`, then press **Tab** and type your query. The editor shows which shortcuts are available. Radian’s Tab activation must be on. A space after a suggested shortcut keeps ordinary typing intact.
 
-Suggestions use the first one or two characters, initials and `u` for names starting with “you”. They are computed locally from configured sites. Radian’s own matches come first, followed by saved shortcuts. If two sites suggest the same word, neither claims it.
+Suggestions use the first one or two characters and the initials. They are computed locally from configured sites. Radian’s own matches come first, followed by saved shortcuts. If two sites suggest the same word, neither claims it.
 
 To choose your own words, open **Search → Website Search** with a browser window open. Add or edit a site and separate shortcuts with commas, like `youtube, video, yt`. Edit the list to change or remove a word. Radian keeps the first shortcut. The others are stored locally by site ID, ignore case and follow Radian’s Tab and Space preferences while the tweak is on.
 
