@@ -54,10 +54,24 @@ $(BUN):
 	scripts/get-bun
 
 # Everything that runs without Radian.
-check: check-patches check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian
+check: check-patches check-liquid-swipe check-search-shortcuts check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian
 
 check-patches: build/patches.json
 	@scripts/check-patches
+
+check-liquid-swipe: build/liquid-swipe
+	@$<
+
+build/liquid-swipe: tests/liquid-swipe.swift src/dylib/Patches/LiquidSwipeNavigation/Drop.swift
+	@mkdir -p build
+	swiftc -target $(TARGET) -parse-as-library -o $@ $^
+
+check-search-shortcuts: build/search-shortcuts
+	@$<
+
+build/search-shortcuts: tests/search-shortcuts.swift src/dylib/Patches/SearchAliases/Shortcuts.swift
+	@mkdir -p build
+	swiftc -target $(TARGET) -parse-as-library -o $@ $^
 
 check-cli:
 	@cargo test --quiet --manifest-path cli/Cargo.toml
@@ -89,4 +103,4 @@ patch:
 clean:
 	rm -rf build cli/target
 
-.PHONY: all test patch check check-patches check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian clean
+.PHONY: all test patch check check-patches check-liquid-swipe check-search-shortcuts check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian clean

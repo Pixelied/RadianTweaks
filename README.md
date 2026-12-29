@@ -22,6 +22,24 @@ macOS can stop you at two points:
 
 To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks page.
 
+## Liquid Swipe Navigation
+
+Turn on **Liquid Swipe Navigation** in **Tweaks → Sidebar**. Swipe back or forward and the arrow stretches out from the edge of the page. Release when it comes free to navigate, or slide back to cancel. Radian controls the threshold and trackpad feedback. With Reduce Motion on, Radian keeps its usual indicator.
+
+## Tab Hover Previews
+
+In **Tweaks → Sidebar**, open **Tab Hover Previews** and turn it on. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot, so tabs that are on screen don’t have one. Hovering keeps sleeping tabs asleep. With **Window Bezel** enabled, the thumbnail has a small inset. Otherwise it reaches the top and sides of the preview.
+
+**Estimated memory** shows the main renderer’s footprint from CEF’s task manager. It can include shared work or leave out other processes. Missing details are omitted. If none of the selected details are available, the preview stays hidden.
+
+## Smart Search Shortcuts
+
+Turn on **Smart Search Shortcuts** in **Tweaks → Websites**. For a site named **YouTube**, try `y`, `yo` or `yt`, then press **Tab** and type your query. The editor shows which shortcuts are available. Radian’s Tab activation must be on. A space after a suggested shortcut keeps ordinary typing intact.
+
+Suggestions use the first one or two characters and the initials. They are computed locally from configured sites. Radian’s own matches come first, followed by saved shortcuts. If two sites suggest the same word, neither claims it.
+
+To choose your own words, open **Search → Website Search** with a browser window open. Add or edit a site and separate shortcuts with commas, like `youtube, video, yt`. Edit the list to change or remove a word. Radian keeps the first shortcut. The others are stored locally by site ID, ignore case and follow Radian’s Tab and Space preferences while the tweak is on.
+
 ## Passkeys
 
 Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. With **Passkeys** on, a small Safari window asks for them instead, with your passkeys from Apple Passwords. If Safari wasn't open, it closes again afterwards.
