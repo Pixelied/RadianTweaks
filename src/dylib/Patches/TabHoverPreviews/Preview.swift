@@ -5,10 +5,8 @@ private let radius: CGFloat = 18
 /// What's on the card, laid out from the bottom up. Missing details take no space.
 private final class Contents: NSView {
     private var memory: NSTextField?
-    let hasPhoto: Bool
 
     init?(_ details: Details, width: CGFloat) {
-        hasPhoto = details.image != nil
         super.init(frame: .zero)
         var height: CGFloat = 0
         func line(_ text: String?, font: NSFont, opacity: CGFloat) -> NSTextField? {
@@ -64,17 +62,14 @@ private final class Contents: NSView {
         }
         guard height > 0 else { return nil }
         setFrameSize(NSSize(width: width, height: height))
-        autoresizingMask = .minYMargin  // stays at the top while the card changes height
     }
-
-    func clearMemory() { memory?.stringValue = "" }
 
     func update(_ details: Details) { memory?.stringValue = details.memory ?? "" }
 
     required init?(coder: NSCoder) { nil }
 }
 
-/// One card moves from tab to tab, so going down the sidebar doesn't blink.
+/// One card for every tab, so going down the sidebar doesn't blink.
 private final class Preview: NSView {
     private let glass = NSGlassEffectView(), stage = NSView()
     private(set) var contents: Contents?
@@ -94,39 +89,37 @@ private final class Preview: NSView {
         addSubview(glass)
     }
 
-    func show(_ next: Contents, frame target: NSRect, animated: Bool) {
-        let old = contents
-        // A fast sweep can interrupt a crossfade. Only the immediately
-        // preceding card may fade, and never carry a photo onto a blank tab.
-        for view in stage.subviews where view !== old || !next.hasPhoto {
-            view.removeFromSuperview()
+    /// Glass blurs less the smaller it is, and a card without a picture would show the page's own text behind ours.
+    private func blur() {
+        layoutSubtreeIfNeeded()
+        var layers = [glass.layer].compactMap { $0 }
+        while let layer = layers.popLast() {
+            if layer.filters?.contains(where: { ($0 as? NSObject)?.value(forKey: "name") as? String == "glassBackground" }) == true {
+                // What a card with a picture gets.
+                layer.setValue(0.8, forKeyPath: "filters.glassBackground.inputBlurOpacity0")
+                layer.setValue(0.4, forKeyPath: "filters.glassBackground.inputBlurOpacity1")
+                for key in ["MaxLuma", "MaxLumaSDR"].map({ "filters.glassBackground.inputFaceColorMatrix" + $0 }) {
+                    // Only dark glass is darker when it's big.
+                    if let luma = layer.value(forKeyPath: key) as? Double, luma < 0.9 { layer.setValue(0.45, forKeyPath: key) }
+                }
+            }
+            layers += layer.sublayers ?? []
         }
-        old?.clearMemory()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Its layers aren't there until the next time around. The card is still fading in then.
+        DispatchQueue.main.async { [weak self] in self?.blur() }
+    }
+
+    func show(_ next: Contents, frame target: NSRect) {
+        contents?.removeFromSuperview()
         contents = next
-        // Glass this small hardly blurs, so the page's own text would show behind ours.
-        glass.tintColor = next.hasPhoto ? nil : NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black.withAlphaComponent(0.7) : .white.withAlphaComponent(0.75)
-        }
-        guard animated else {
-            old?.removeFromSuperview()
-            frame = target
-            layoutSubtreeIfNeeded()
-            next.setFrameOrigin(.zero)
-            stage.addSubview(next)
-            return
-        }
-        next.setFrameOrigin(NSPoint(x: 0, y: stage.bounds.height - next.frame.height))
-        next.alphaValue = 0
+        frame = target
+        next.setFrameOrigin(.zero)
         stage.addSubview(next)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            animator().frame = target
-            next.animator().alphaValue = 1
-            old?.animator().alphaValue = 0
-        } completionHandler: {
-            old?.removeFromSuperview()
-        }
+        if window != nil { blur() }
     }
 
     func fade(in appears: Bool) {
@@ -286,7 +279,7 @@ private struct Details {
             return event
         }
         if let tab = Self.tab(of: row), let root = window.contentView { _ = Details(tab, in: root) }  // starts measuring
-        wait(preview == nil ? 0.32 : 0.06) { $0.refresh() }
+        if preview == nil { wait(0.32) { $0.refresh() } } else { refresh() }
     }
 
     private static func tab(of row: NSView) -> Any? { Mirror(reflecting: row).descendant("tab", 0) }
@@ -308,12 +301,11 @@ private struct Details {
             let x = right ? anchor.maxX + 14 : anchor.minX - 14 - size.width
             let y = max(12, min(root.bounds.height - size.height - 12, anchor.midY - size.height / 2))
             let frame = NSRect(origin: NSPoint(x: x, y: round(y)), size: size)
-            let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if let preview {
-                preview.show(contents, frame: frame, animated: !still)
+                preview.show(contents, frame: frame)
             } else {
                 let card = Preview()
-                card.show(contents, frame: frame, animated: false)
+                card.show(contents, frame: frame)
                 root.addSubview(card, positioned: .above, relativeTo: nil)
                 card.fade(in: true)
                 preview = card
