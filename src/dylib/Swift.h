@@ -13,4 +13,4 @@ static inline RTColor RTPatchColor(RTPatch *patch) { return patch->color; }
 static inline NSString *_Nullable RTPatchGlyph(RTPatch *patch) { return patch->glyph; }
 static inline BOOL RTPatchUnavailable(RTPatch *patch) { return patch->unavailable; }
 
-NSData *RTIconData(BOOL groups);
+NSData * _Nonnull RTIconData(void);

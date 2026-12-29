@@ -26,7 +26,7 @@ To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks
 
 Turn on **Icon Picker** in **Settings > Tweaks**. Right-click a tab and choose **Change Icon…**, or Option-click a tab or folder in the sidebar. Search for an icon or browse by category, then click one to use it.
 
-Click the color circle to pick a color. The star saves or removes a favorite. You can keep up to five. **Apply** saves the color, and **Restore** brings back the original icon. Choices stay on this Mac.
+Click the color circle to pick a color. Folders keep their original shape and shading. Choose **Folder only** to keep the color and remove the symbol. The star saves or removes a favorite. You can keep up to five. **Apply** saves the color, and **Restore** brings back the original icon. Choices stay on this Mac.
 
 ## Passkeys
 

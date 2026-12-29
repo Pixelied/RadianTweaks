@@ -1,25 +1,58 @@
 import AppKit
+import CoreImage
 import SwiftUI
 
 private let prefs = RTDefaults()!
 private enum Art {
-  static let icons =
-    (try? JSONDecoder().decode(
-      [String: String].self,
-      from: RTIconData(false))) ?? [:]
-  static let names = icons.keys.sorted()
-  static let cache = NSCache<NSString, NSImage>()
+  private static let pages: [Data] = {
+    let data = RTIconData()
+    return (try? PropertyListDecoder().decode([Data].self, from: data)) ?? []
+  }()
+  private static func unpack<T: Decodable>(_ index: Int) -> T? {
+    guard pages.indices.contains(index),
+      let data = try? (pages[index] as NSData).decompressed(using: .zlib)
+    else { return nil }
+    return try? JSONDecoder().decode(T.self, from: data as Data)
+  }
+  static let categories: [String: Int] = unpack(0) ?? [:]
+  static let names = categories.keys.sorted()
+  private static var pageIndex = -1
+  private static var page = [String]()
+  private static let cache: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
+    cache.countLimit = 96
+    return cache
+  }()
+  static func trim() {
+    cache.removeAllObjects()
+    pageIndex = -1
+    page = []
+  }
+  private static func svg(_ key: String) -> String {
+    var index = 0
+    var end = names.count
+    while index < end {
+      let mid = (index + end) / 2
+      if names[mid] < key { index = mid + 1 } else { end = mid }
+    }
+    guard index < names.count, names[index] == key else { return "" }
+    if pageIndex != index / 64 {
+      pageIndex = index / 64
+      page = unpack(pageIndex + 1) ?? []
+    }
+    return page.indices.contains(index % 64) ? page[index % 64] : ""
+  }
   static func image(_ name: String) -> NSImage {
     if let hit = cache.object(forKey: name as NSString) { return hit }
     let img =
-      NSImage(data: Data((icons[name] ?? "").utf8)) ?? NSImage(size: NSSize(width: 24, height: 24))
+      NSImage(data: Data(svg(name).utf8)) ?? NSImage(size: NSSize(width: 24, height: 24))
     img.isTemplate = true
     cache.setObject(img, forKey: name as NSString)
     return img
   }
   static let savedStar: NSImage = {
     let svg =
-      icons["star"]?.replacingOccurrences(of: "fill=\"none\"", with: "fill=\"#000000\"") ?? ""
+      Art.svg("star").replacingOccurrences(of: "fill=\"none\"", with: "fill=\"#000000\"")
     guard let result = NSImage(data: Data(svg.utf8)) else { return image("star") }
     result.isTemplate = true
     return result
@@ -53,7 +86,7 @@ private enum Art {
       String(format: "%02X", Int((max(0, min(1, $0)) * 255).rounded()))
     }.joined()
   }
-  static func render(_ value: [String], folder: Bool) -> CGImage? {
+  static func render(_ value: [String]) -> CGImage? {
     let size = NSSize(width: 72, height: 72)
     let canvas = NSImage(size: size, flipped: false) { rect in
       func draw(_ key: String, _ box: NSRect, _ color: NSColor) {
@@ -62,21 +95,7 @@ private enum Art {
         box.fill(using: .sourceAtop)
       }
       let tint = color(value[1])
-      if folder && value[0] != "folder-default" {
-        tint.setFill()
-        NSBezierPath(
-          roundedRect: NSRect(x: 0, y: 5, width: 72, height: 55), xRadius: 11, yRadius: 11
-        ).fill()
-        NSBezierPath(
-          roundedRect: NSRect(x: 1, y: 45, width: 31, height: 23), xRadius: 6, yRadius: 6
-        ).fill()
-        let glyph = image(value[0])
-        glyph.draw(
-          in: NSRect(x: 15, y: 11, width: 42, height: 42), from: .zero, operation: .destinationOut,
-          fraction: 1)
-      } else {
-        draw(value[0], rect, tint)
-      }
+      draw(value[0], rect, tint)
       return true
     }
     return canvas.cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -96,8 +115,17 @@ private struct Spectrum: View {
     _brightness = State(initialValue: c.brightnessComponent)
   }
   func update() { tint = Color(hue: hue, saturation: saturation, brightness: brightness) }
-  var marker: some View {
-    Circle().strokeBorder(.white, lineWidth: 2.5).frame(width: 16, height: 16).shadow(radius: 2)
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @GestureState private var draggingColor = false
+  @GestureState private var draggingHue = false
+
+  private func marker(_ dragging: Bool) -> some View {
+    Circle().strokeBorder(.white.opacity(0.9), lineWidth: 2)
+      .frame(width: 22, height: 22)
+      .glassEffect(.clear, in: Circle())
+      .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+      .scaleEffect(dragging && !reduceMotion ? 1.22 : 1)
+      .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: dragging)
       .allowsHitTesting(false)
   }
   var body: some View {
@@ -109,30 +137,129 @@ private struct Spectrum: View {
         )
         .overlay(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(marker.position(x: saturation * g.size.width, y: (1 - brightness) * g.size.height))
+        .overlay(
+          RoundedRectangle(cornerRadius: 15, style: .continuous)
+            .strokeBorder(.white.opacity(0.22), lineWidth: 1)
+        )
+        .overlay(
+          marker(draggingColor).position(
+            x: saturation * g.size.width, y: (1 - brightness) * g.size.height)
+        )
         .contentShape(Rectangle()).gesture(
-          DragGesture(minimumDistance: 0).onChanged { e in
-            saturation = min(1, max(0, e.location.x / g.size.width))
-            brightness = 1 - min(1, max(0, e.location.y / g.size.height))
-            update()
-          })
+          DragGesture(minimumDistance: 0)
+            .updating($draggingColor) { _, active, _ in active = true }
+            .onChanged { e in
+              saturation = min(1, max(0, e.location.x / g.size.width))
+              brightness = 1 - min(1, max(0, e.location.y / g.size.height))
+              update()
+            })
       }
       GeometryReader { g in
         LinearGradient(
           colors: (0...12).map { Color(hue: Double($0) / 12, saturation: 1, brightness: 1) },
           startPoint: .leading, endPoint: .trailing
         )
-        .clipShape(Capsule()).overlay(marker.position(x: hue * g.size.width, y: 8))
+        .clipShape(Capsule()).overlay(marker(draggingHue).position(x: hue * g.size.width, y: 8))
         .contentShape(Rectangle()).gesture(
-          DragGesture(minimumDistance: 0).onChanged { e in
-            hue = min(1, max(0, e.location.x / g.size.width))
-            update()
-          })
+          DragGesture(minimumDistance: 0)
+            .updating($draggingHue) { _, active, _ in active = true }
+            .onChanged { e in
+              hue = min(1, max(0, e.location.x / g.size.width))
+              update()
+            })
       }.frame(height: 16)
     }
   }
 }
+// Keep Radian's contents, geometry, mask and animations. Only the chromatic
+// part of the blue artwork is tinted. Neutral paper and highlights stay intact.
+private final class FolderTint {
+  static let nativeBlue = "32AFFF"
+  weak var list: NSView?
+  weak var target: CALayer?
+  let value: [String]
+  private let filter: CIFilter?
+  private let symbol = CALayer()
+
+  init(_ layer: CALayer, _ selection: [String]) {
+    target = layer
+    value = selection
+    let color = Art.color(selection[1])
+    let matrix = selection[1] == Self.nativeBlue ? nil : CIFilter(name: "CIColorMatrix")
+    // Map blue minus red to the new hue, retaining variations in the
+    // green channel that distinguish the lip, face and lower edge.
+    func channel(_ component: CGFloat) -> CIVector {
+      CIVector(x: 0.82 - component, y: 0.65, z: component - 0.47, w: 0)
+    }
+    matrix?.setValue(channel(color.redComponent), forKey: "inputRVector")
+    matrix?.setValue(channel(color.greenComponent), forKey: "inputGVector")
+    matrix?.setValue(channel(color.blueComponent), forKey: "inputBVector")
+    filter = matrix
+    if let matrix { layer.filters = (layer.filters ?? []) + [matrix] }
+    if selection[0] != "folder-default" {
+      let light =
+        color.redComponent * 0.213 + color.greenComponent * 0.715 + color.blueComponent * 0.072
+      symbol.contents = Art.render([selection[0], light > 0.62 ? "151515" : "FFFFFF"])
+      symbol.contentsGravity = .resizeAspect
+      symbol.opacity = 0.94
+      layer.addSublayer(symbol)
+    }
+    update()
+  }
+
+  func update() {
+    guard let layer = target else { return }
+    guard symbol.contents != nil else { return }
+    let b = layer.bounds
+    let size = min(b.width, b.height) * 0.48
+    let offset = b.height * (layer.isGeometryFlipped ? 0.105 : -0.105)
+    let frame = CGRect(
+      x: b.midX - size / 2, y: b.midY + offset - size / 2, width: size, height: size)
+    if symbol.frame != frame { symbol.frame = frame }
+  }
+
+  func remove() {
+    symbol.removeFromSuperlayer()
+    if let layer = target, let filter, let filters = layer.filters {
+      let remaining = filters.filter { ($0 as? CIFilter) !== filter }
+      layer.filters = remaining.isEmpty ? nil : remaining
+    }
+  }
+}
+
+private struct FolderPreview: NSViewRepresentable {
+  let original: CALayer
+  let value: [String]
+  final class PreviewView: NSView {
+    var tint: FolderTint?
+    let artwork = CALayer()
+    override func layout() {
+      super.layout()
+      artwork.frame = bounds
+      tint?.update()
+    }
+  }
+  func makeNSView(context: Context) -> PreviewView {
+    let view = PreviewView()
+    view.wantsLayer = true
+    view.artwork.contents = original.contents
+    view.artwork.contentsGravity = original.contentsGravity
+    view.artwork.contentsScale = original.contentsScale
+    view.layer?.addSublayer(view.artwork)
+    return view
+  }
+  func updateNSView(_ view: PreviewView, context: Context) {
+    guard view.tint?.value != value else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    view.tint?.remove()
+    view.tint = FolderTint(view.artwork, value)
+    CATransaction.commit()
+  }
+}
+
 private struct PickerPanel: View {
+  let folderLayer: CALayer?
   let folder: Bool
   let save: ([String]?) -> Void
   @State var name: String
@@ -141,8 +268,8 @@ private struct PickerPanel: View {
   @State private var category = 0
   @State private var editing = false
   @State private var revision = 0
-  @State private var hovered: String?
   @FocusState private var focused: Bool
+  @FocusState private var focusedIcon: String?
   @State private var favorites = prefs.stringArray(forKey: "dooFavorites") ?? []
   @State private var recent = prefs.stringArray(forKey: "dooRecent") ?? []
   @Environment(\.colorScheme) private var scheme
@@ -154,10 +281,6 @@ private struct PickerPanel: View {
     ("folder-default", "Files"), ("camera", "Media and technology"), ("sun", "Everyday"),
     ("arrow-right", "Arrows and navigation"),
   ]
-  static let categories =
-    (try? JSONDecoder().decode(
-      [String: Int].self,
-      from: RTIconData(true))) ?? [:]
   var matches: [String] {
     if !query.isEmpty {
       let needle = query.replacingOccurrences(of: " ", with: "-")
@@ -171,9 +294,9 @@ private struct PickerPanel: View {
         (recent + [
           name, "heart", "home-default", "folder-default", "camera", "sun", "face-smile",
           "music-beam-note", "globe", "laptop", "chat-default", "star",
-        ] + Art.names).filter { Art.icons[$0] != nil && used.insert($0).inserted }
+        ] + Art.names).filter { Art.categories[$0] != nil && used.insert($0).inserted }
     }
-    return category == 1 ? Art.names : Art.names.filter { Self.categories[$0] == category }
+    return category == 1 ? Art.names : Art.names.filter { Art.categories[$0] == category }
   }
   func apply() {
     prefs.set(Array(([name] + recent.filter { $0 != name }).prefix(48)), forKey: "dooRecent")
@@ -197,16 +320,34 @@ private struct PickerPanel: View {
         }
       }
     }.font(.system(size: 15)).padding(.horizontal, 11).frame(height: 30)
-      .background(.quaternary.opacity(0.4), in: Capsule())
+      .glassEffect(.regular, in: Capsule())
       .overlay(
         Capsule().strokeBorder(
-          focused ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.2),
-          lineWidth: focused ? 3 : 1)
+          focused ? Color.accentColor.opacity(0.65) : .clear,
+          lineWidth: 1.5)
       )
       .padding(.horizontal, 10).padding(.vertical, 10)
   }
+  private struct IconCell: View {
+    let key: String
+    let selected: Bool
+    let ink: Color
+    @State private var hovered = false
+    var body: some View {
+      Image(nsImage: Art.image(key)).resizable().renderingMode(.template)
+        .frame(width: 27, height: 27).foregroundStyle(selected ? ink : Color.primary)
+        .frame(width: 44, height: 40)
+        .background(
+          selected ? ink.opacity(0.17) : Color.primary.opacity(hovered ? 0.09 : 0),
+          in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+        )
+        .contentShape(Rectangle()).onHover { hovered = $0 }
+    }
+  }
+
   var grid: some View {
     let keys = matches
+    let selectedColor = ink
     return ScrollView {
       LazyVGrid(columns: Array(repeating: GridItem(.fixed(48), spacing: 3), count: 6), spacing: 2) {
         ForEach(keys, id: \.self) { key in
@@ -214,20 +355,20 @@ private struct PickerPanel: View {
             name = key
             apply()
           } label: {
-            Image(nsImage: Art.image(key)).resizable().renderingMode(.template).frame(
-              width: 27, height: 27
-            )
-            .foregroundStyle(name == key ? ink : Color.primary)
-            .frame(width: 44, height: 42)
-            .background(
-              name == key ? ink.opacity(0.17) : Color.primary.opacity(hovered == key ? 0.09 : 0),
-              in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-            )
-            .contentShape(Rectangle())
-          }.onHover { inside in if inside { hovered = key } else if hovered == key { hovered = nil }
-          }.help(key).accessibilityLabel(key)
+            IconCell(key: key, selected: name == key, ink: selectedColor)
+          }
+          .focused($focusedIcon, equals: key)
+          .focusEffectDisabled()
+          .overlay {
+            if focusedIcon == key {
+              RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(Color.accentColor, lineWidth: 2)
+                .allowsHitTesting(false)
+            }
+          }
+          .help(key).accessibilityLabel(key)
         }
-      }
+      }.padding(.vertical, 4)
       if keys.isEmpty { Text("No icons found").foregroundStyle(.secondary).padding() }
     }.scrollIndicators(.hidden).id("\(category)-\(query)")
   }
@@ -237,12 +378,18 @@ private struct PickerPanel: View {
         Button {
           editing = false
         } label: {
-          Image(systemName: "chevron.left").frame(width: 26, height: 26)
+          Image(systemName: "chevron.left").fontWeight(.medium).frame(width: 32, height: 32)
+            .glassEffect(.regular.interactive(), in: Circle())
         }.help("Back to icons")
-        if let cg = Art.render([name, displayHex], folder: folder) {
-          Image(decorative: cg, scale: 2).resizable().frame(width: 28, height: 28)
-        }
-        Text("#" + hex).monospaced().textSelection(.enabled)
+        HStack(spacing: 7) {
+          if let folderLayer {
+            FolderPreview(original: folderLayer, value: [name, hex]).frame(width: 25, height: 25)
+          } else if let cg = Art.render([name, displayHex]) {
+            Image(decorative: cg, scale: 2).resizable().frame(width: 21, height: 21)
+          }
+          Text("#" + hex).monospaced().textSelection(.enabled)
+        }.padding(.horizontal, 11).frame(height: 32)
+          .glassEffect(.regular.tint(ink.opacity(0.12)), in: Capsule())
         Spacer()
         if folder { Button("Folder only") { name = "folder-default" }.buttonStyle(.glass) }
       }
@@ -349,7 +496,9 @@ private struct PickerPanel: View {
       } label: {
         Image(systemName: "arrow.counterclockwise").frame(width: 28, height: 30)
       }.help("Restore original")
-    }.frame(maxWidth: .infinity).frame(height: 44).background(.ultraThinMaterial)
+    }.frame(maxWidth: .infinity).frame(height: 42)
+      .glassEffect(.regular, in: Capsule())
+      .padding(.horizontal, 8).padding(.bottom, 8)
   }
   var body: some View {
     Group {
@@ -359,12 +508,11 @@ private struct PickerPanel: View {
         VStack(spacing: 0) {
           search
           grid
-          Divider()
           footer
         }.onAppear { focused = true }
       }
+      // Keep the arrow and outer surface on the same native popover material.
     }.buttonStyle(.plain).frame(width: 320, height: 444)
-    // NSPopover owns the continuous glass surface, including its arrow.
   }
   func favorite() {
     if let i = favorites.firstIndex(of: hex) {
@@ -377,15 +525,16 @@ private struct PickerPanel: View {
 }
 
 private final class Decoration {
+  weak var list: NSView?
   weak var target: CALayer?
   let original: CALayer?
   let cover = CALayer(), blank = CALayer()
   let value: [String]
-  init(_ l: CALayer, _ v: [String], _ folder: Bool) {
+  init(_ l: CALayer, _ v: [String]) {
     original = l.mask
     target = l
     value = v
-    cover.contents = Art.render(v, folder: folder)
+    cover.contents = Art.render(v)
     cover.contentsGravity = .resizeAspect
     l.mask = blank
     l.superlayer?.insertSublayer(cover, above: l)
@@ -424,8 +573,37 @@ private final class Decoration {
     }
   }
 
-  private static var monitor: Any?, timer: Timer?, pop: NSPopover?
+  @objc static var refreshLists: (() -> Void)?
+  private static var monitor: Any?, pop: NSPopover?
+  private final class PopoverDelegate: NSObject, NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+      guard let closed = notification.object as? NSPopover, closed === IconPicker.pop else { return }
+      IconPicker.pop = nil
+      Art.trim()
+    }
+  }
+  private static let popoverDelegate = PopoverDelegate()
+  private static let pending = NSHashTable<NSView>.weakObjects()
+  private static var scheduled = false
+
+  // A layout pass can touch dozens of rows. Reconcile each affected list once.
+  @objc static func invalidateList(_ list: NSView) {
+    guard monitor != nil, !choices.isEmpty || !decorated.isEmpty || !tintedFolders.isEmpty else {
+      return
+    }
+    pending.add(list)
+    guard !scheduled else { return }
+    scheduled = true
+    DispatchQueue.main.async {
+      scheduled = false
+      let lists = pending.allObjects
+      pending.removeAllObjects()
+      guard monitor != nil else { return }
+      refresh(lists)
+    }
+  }
   private static var choices = prefs.dictionary(forKey: "dooItems") as? [String: [String]] ?? [:]
+  private static var tintedFolders = [ObjectIdentifier: FolderTint]()
   private static var decorated = [ObjectIdentifier: Decoration]()
   @objc static func setActive(_ active: Bool) {
     if let monitor {
@@ -436,10 +614,14 @@ private final class Decoration {
     menuObserver = nil
     contextRow = nil
     contextID = nil
-    timer?.invalidate()
+    pending.removeAllObjects()
     pop?.close()
+    pop = nil
+    Art.trim()
     decorated.values.forEach { $0.remove() }
     decorated.removeAll()
+    tintedFolders.values.forEach { $0.remove() }
+    tintedFolders.removeAll()
     guard active else { return }
     menuObserver = NotificationCenter.default.addObserver(
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
@@ -474,7 +656,7 @@ private final class Decoration {
       }
       return e
     }
-    timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { _ in refresh() }
+
   }
   private static func items(_ list: NSView) -> [(NSView, String, Bool)] {
     var result = [(NSView, String, Bool)]()
@@ -492,44 +674,51 @@ private final class Decoration {
   private static func show(_ row: NSView, _ id: String, _ folder: Bool) {
     pop?.close()
     let v =
-      choices[id].flatMap { $0.count == 2 ? $0 : nil } ?? [
-        folder ? "folder-default" : "star", "4285F4",
-      ]
+      choices[id].flatMap { $0.count == 2 ? $0 : nil }
+      ?? (folder ? ["folder-default", FolderTint.nativeBlue] : ["star", "4285F4"])
     let panel = PickerPanel(
+      folderLayer: folder ? child(row, "iconLayer") as? CALayer : nil,
       folder: folder,
-      save: { result in
+      save: { [weak row] result in
         choices[id] = result
         prefs.set(choices, forKey: "dooItems")
         pop?.close()
-        refresh()
-        row.needsDisplay = true
-        DispatchQueue.main.async { refresh() }
+        row?.needsDisplay = true
+        refreshLists?()
       }, name: v[0], tint: Color(nsColor: Art.color(v[1])))
     let p = NSPopover()
     pop = p
+    p.delegate = popoverDelegate
     p.behavior = .transient
     p.contentViewController = NSHostingController(rootView: panel)
     p.show(relativeTo: row.bounds, of: row, preferredEdge: .maxX)
   }
-  private static func refresh() {
-    guard !choices.isEmpty || !decorated.isEmpty else { return }
+  private static func refresh(_ lists: [NSView]) {
+    guard !choices.isEmpty || !decorated.isEmpty || !tintedFolders.isEmpty else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     var seen = Set<ObjectIdentifier>()
-    func visit(_ view: NSView) {
-      guard NSStringFromClass(type(of: view)) == "Radian.SidebarTabListView" else {
-        view.subviews.forEach(visit)
-        return
-      }
+    let changed = Set(lists.map(ObjectIdentifier.init))
+    for view in lists where view.window != nil {
       for (row, id, folder) in items(view) {
         guard let stored = choices[id], stored.count == 2 else { continue }
+        if folder {
+          guard let layer = child(row, "iconLayer") as? CALayer else { continue }
+          let key = ObjectIdentifier(layer)
+          seen.insert(key)
+          if tintedFolders[key]?.target !== layer || tintedFolders[key]?.value != stored {
+            tintedFolders[key]?.remove()
+            tintedFolders[key] = FolderTint(layer, stored)
+          }
+          tintedFolders[key]?.list = view
+          tintedFolders[key]?.update()
+          continue
+        }
         let dark = row.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let v = [stored[0], Art.legible(stored[1], dark: dark)]
         var layers =
-          folder
-          ? [child(row, "iconLayer") as? CALayer]
-          : ["pageFavicon", "savedFavicon", "markFavicon"].map { key -> CALayer? in
+          ["pageFavicon", "savedFavicon", "markFavicon"].map { key -> CALayer? in
             let object = child(row, key)
             if let image = child(object, "image") as? CALayer { return image }
             return child(object, "presence") as? CALayer ?? object as? CALayer
@@ -537,7 +726,7 @@ private final class Decoration {
         var placeholderFrames = [ObjectIdentifier: CGRect]()
         // Radian draws loaded favicons and fallback globes in separate planes.
         // Pinned tiles nest these planes inside the glass content view.
-        if !folder {
+        do {
           let roots = ([row] + row.subviews).compactMap { $0.layer }
           for root in roots {
             for plane in root.sublayers ?? [] where plane.bounds.width == row.bounds.width {
@@ -562,15 +751,16 @@ private final class Decoration {
         }
         for case let l? in layers where l.superlayer != nil && l.bounds.width > 0 {
           let k = ObjectIdentifier(l)
-          seen.insert(k)
+          guard seen.insert(k).inserted else { continue }
           if decorated[k]?.value != v || decorated[k]?.target !== l
             || decorated[k]?.blank !== l.mask || decorated[k]?.cover.superlayer !== l.superlayer
           {
             decorated[k]?.remove()
 
-            decorated[k] = Decoration(l, v, folder)
+            decorated[k] = Decoration(l, v)
           }
           if let d = decorated[k] {
+            d.list = view
             let frame = placeholderFrames[k] ?? l.frame
             if d.cover.frame != frame { d.cover.frame = frame }
             if d.cover.isHidden != l.isHidden { d.cover.isHidden = l.isHidden }
@@ -578,8 +768,14 @@ private final class Decoration {
         }
       }
     }
-    for w in NSApp.windows where w.isVisible { if let root = w.contentView { visit(root) } }
-    for k in decorated.keys.filter({ !seen.contains($0) }) {
+    func stale(_ list: NSView?) -> Bool {
+      guard let list, list.window != nil else { return true }
+      return changed.contains(ObjectIdentifier(list))
+    }
+    for k in tintedFolders.keys.filter({ !seen.contains($0) && stale(tintedFolders[$0]?.list) }) {
+      tintedFolders.removeValue(forKey: k)?.remove()
+    }
+    for k in decorated.keys.filter({ !seen.contains($0) && stale(decorated[$0]?.list) }) {
       decorated.removeValue(forKey: k)?.remove()
     }
   }

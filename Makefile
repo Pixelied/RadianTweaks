@@ -13,13 +13,17 @@ DYLIB := $(shell find src/dylib -name '*.m' ! -name Inspect.m ! -name Background
 OBJS := $(DYLIB:src/dylib/%.m=build/obj/%.o) build/swift.o
 # Embed the icon catalog, its license and the passkey script in the dylib.
 ICONS := src/dylib/Patches/IconPicker
-ICON_DATA := $(ICONS)/stroke.json $(ICONS)/groups.json $(ICONS)/LICENSE.txt
+ICON_DATA := build/icons.bin $(ICONS)/LICENSE.txt
 PAGE := src/dylib/Patches/Passkeys/page.js
 embed = -Xlinker -sectcreate -Xlinker __TEXT -Xlinker $1 -Xlinker $2
 LINK := swiftc -target $(TARGET) -emit-library $(FRAMEWORKS) -Xlinker -install_name -Xlinker @rpath/RadianTweaks.dylib $(call embed,__passkeys_js,$(PAGE)) \
-	$(call embed,__doo_stroke,$(ICONS)/stroke.json) $(call embed,__doo_groups,$(ICONS)/groups.json) $(call embed,__doo_license,$(ICONS)/LICENSE.txt)
+	$(call embed,__doo_icons,build/icons.bin) $(call embed,__doo_license,$(ICONS)/LICENSE.txt)
 
 all: build/radian build/radianpatch build/safari-passkey build/RadianTweaks.dylib build/patches.json
+
+build/icons.bin: scripts/pack-icons.swift $(ICONS)/stroke.json $(ICONS)/groups.json
+	@mkdir -p build
+	swift $< $(ICONS) $@
 
 build/RadianTweaks.dylib: $(OBJS) $(PAGE) $(ICON_DATA)
 	$(LINK) -o $@ $(OBJS)
