@@ -181,7 +181,36 @@ private final class FolderTint {
   private let filter: CIFilter?
   private let symbol = CALayer()
 
-  init(_ layer: CALayer, _ selection: [String]) {
+  // The sidebar is top-down, while the preview uses AppKit's bottom-up coordinates.
+  private let preview: Bool
+
+  // Use the icon's alpha as a height map. The lower bevel catches light,
+  // while the recessed stroke leaves the folder's own shading visible.
+  private static func relief(_ name: String, dark: Bool) -> CGImage? {
+    guard let mask = Art.render([name, "FFFFFF"]) else { return nil }
+    let size = 64
+    guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    let box = CGRect(x: 2, y: 3, width: 60, height: 60)
+    let lip = box.offsetBy(dx: 0, dy: -3)
+    ctx.setAlpha(dark ? 0.72 : 0.56)
+    ctx.draw(mask, in: lip)
+    ctx.setAlpha(1)
+    ctx.setBlendMode(.destinationOut)
+    ctx.draw(mask, in: box)
+    ctx.setBlendMode(.normal)
+    ctx.clip(to: box, mask: mask)
+    ctx.setFillColor(gray: dark ? 1 : 0, alpha: dark ? 0.42 : 0.34)
+    ctx.fill(box)
+    ctx.clip(to: lip, mask: mask)
+    ctx.setFillColor(gray: 0, alpha: 0.18)
+    ctx.fill(box)
+    return ctx.makeImage()
+  }
+
+  init(_ layer: CALayer, _ selection: [String], preview: Bool = false) {
+    self.preview = preview
     target = layer
     value = selection
     let color = Art.color(selection[1])
@@ -199,9 +228,8 @@ private final class FolderTint {
     if selection[0] != "folder-default" {
       let light =
         color.redComponent * 0.213 + color.greenComponent * 0.715 + color.blueComponent * 0.072
-      symbol.contents = Art.render([selection[0], light > 0.62 ? "151515" : "FFFFFF"])
+      symbol.contents = Self.relief(selection[0], dark: light < 0.34)
       symbol.contentsGravity = .resizeAspect
-      symbol.opacity = 0.94
       layer.addSublayer(symbol)
     }
     update()
@@ -211,8 +239,9 @@ private final class FolderTint {
     guard let layer = target else { return }
     guard symbol.contents != nil else { return }
     let b = layer.bounds
-    let size = min(b.width, b.height) * 0.48
-    let offset = b.height * (layer.isGeometryFlipped ? 0.105 : -0.105)
+    // The front panel spans about 45% to 87% of the native artwork.
+    let size = min(b.width, b.height) * 0.36
+    let offset = b.height * (preview ? -0.16 : 0.16)
     let frame = CGRect(
       x: b.midX - size / 2, y: b.midY + offset - size / 2, width: size, height: size)
     if symbol.frame != frame { symbol.frame = frame }
@@ -253,7 +282,7 @@ private struct FolderPreview: NSViewRepresentable {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     view.tint?.remove()
-    view.tint = FolderTint(view.artwork, value)
+    view.tint = FolderTint(view.artwork, value, preview: true)
     CATransaction.commit()
   }
 }
