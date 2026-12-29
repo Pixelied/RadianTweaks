@@ -22,11 +22,29 @@ macOS can stop you at two points:
 
 To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks page.
 
+## Liquid Swipe Navigation
+
+Turn on **Liquid Swipe Navigation** in **Tweaks → Tabs & Gestures**. Swipe back or forward and the arrow stretches out from the edge of the page. Release when it comes free to navigate, or slide back to cancel. Radian controls the threshold and trackpad feedback. With Reduce Motion on, Radian keeps its usual indicator.
+
+## Tab Hover Previews
+
+Turn on **Tab Hover Previews** in **Tweaks → Tabs & Gestures**. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot, so tabs that are on screen don’t have one. Hovering keeps sleeping tabs asleep. With **Window Bezel** enabled, the thumbnail has a small inset. Otherwise it reaches the top and sides of the preview.
+
+**Estimated memory** shows the main renderer’s footprint from CEF’s task manager. It can include shared work or leave out other processes. Missing details are omitted. If none of the selected details are available, the preview stays hidden.
+
 ## Icon Picker
 
-Turn on **Icon Picker** in **Settings > Tweaks**. Right-click a tab and choose **Change Icon…**, or Option-click a tab or folder in the sidebar. You can also right-click a folder and click the icon beside its name. Search for an icon or browse by category, then click one to use it.
+Turn on **Icon Picker** in **Tweaks → Tabs & Gestures**. Right-click a tab and choose **Change Icon…**, or Option-click a tab or folder in the sidebar. You can also right-click a folder and click the icon beside its name. Search for an icon or browse by category, then click one to use it.
 
 Click the color circle to pick a color. Folders keep their original shape and shading. Choose **Folder only** to keep the color and remove the symbol. The star saves or removes a favorite. You can keep up to five. **Apply** saves the color, and **Restore** brings back the original icon. Choices stay on this Mac.
+
+## Smart Search Shortcuts
+
+Turn on **Smart Search Shortcuts** in **Tweaks → Search**. For a site named **YouTube**, try `y`, `yo` or `yt`, then press **Tab** and type your query. The editor shows which shortcuts are available. Radian’s Tab activation must be on. A space after a suggested shortcut keeps ordinary typing intact.
+
+Suggestions use the first one or two characters and the initials. They are computed locally from configured sites. Radian’s own matches come first, followed by saved shortcuts. If two sites suggest the same word, neither claims it.
+
+To choose your own words, open **Search → Website Search** with a browser window open. Add or edit a site and separate shortcuts with commas, like `youtube, video, yt`. Edit the list to change or remove a word. Radian keeps the first shortcut. The others are stored locally by site ID, ignore case and follow Radian’s Tab and Space preferences while the tweak is on.
 
 ## Passkeys
 
