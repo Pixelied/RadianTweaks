@@ -30,6 +30,12 @@ static void Watch(RTPatch *patch, const char *name, SEL selector) {
 }
 
 static void Install(RTPatch *patch) {
+    __block void (*moveEditor)(id, SEL);
+    moveEditor = (void *)RTHook("SavedFolderEditorView", @selector(viewDidMoveToWindow),
+        imp_implementationWithBlock(^(NSView *view) {
+            moveEditor(view, @selector(viewDidMoveToWindow));
+            if (patch->on) [RTIconPicker editorMoved:view];
+        }));
     Watch(patch, RTRadianTabList, @selector(layout));
     Watch(patch, RTRadianTabList, @selector(viewDidMoveToWindow));
     Watch(patch, RTRadianTabList, @selector(viewDidChangeEffectiveAppearance));

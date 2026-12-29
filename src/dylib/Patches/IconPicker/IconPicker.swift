@@ -298,10 +298,16 @@ private final class FolderTint {
 
   private func syncTransition() {
     guard let host, let target, let filter else { return }
-    let animated = host.sublayers?.first {
-      $0 !== target && $0 !== symbol && $0.frame == target.frame && !$0.isHidden
+    // Tint the animation before its first visible frame, even if inserted hidden.
+    if !(target.filters ?? []).contains(where: { ($0 as? CIFilter) === filter }) {
+      target.filters = (target.filters ?? []) + [filter]
     }
-    guard animated !== transition else { return }
+    let animated = host.sublayers?.last {
+      $0 !== target && $0 !== symbol && !target.frame.isEmpty && $0.frame == target.frame
+    }
+    if animated === transition, let effect = transitionFilter,
+      (animated?.filters ?? []).contains(where: { ($0 as? CIFilter) === effect }) { return }
+    if animated == nil && transition == nil { return }
     detachTransition()
     if let animated, let copy = filter.copy() as? CIFilter {
       transition = animated
@@ -325,11 +331,11 @@ private final class FolderTint {
       CATransaction.commit()
     }
     artworkChange = target?.observe(\.contents, options: []) { _, _ in
-      DispatchQueue.main.async { changed() }
+      changed()
     }
     frameChange = target?.observe(\.position, options: []) { _, _ in changed() }
     transitionChange = row.layer?.observe(\.sublayers, options: []) { _, _ in
-      DispatchQueue.main.async { changed() }
+      changed()
     }
   }
 
@@ -705,6 +711,77 @@ private final class Decoration {
   private static var menuObserver: NSObjectProtocol?
   private static weak var contextRow: NSView?
   private static var contextID: String?
+  private static weak var editorPanel: NSView?
+  private static weak var editorList: NSView?
+  private static weak var editorIcon: CALayer?
+  private static var editorID: String?
+  private static var editorTint: FolderTint?
+
+  private static func clearEditor() {
+    editorTint?.remove()
+    editorTint = nil
+    editorPanel = nil
+    editorList = nil
+    editorIcon = nil
+    editorID = nil
+  }
+
+  @objc(editorMoved:) static func editorMoved(_ panel: NSView) {
+    if editorPanel === panel { clearEditor() }
+    guard panel.window != nil else { return }
+    DispatchQueue.main.async { [weak panel] in
+      guard monitor != nil, let panel, let window = panel.window,
+        let icon = child(panel, "folderIcon") as? CALayer ?? panel.layer?.sublayers?.first(where: {
+          $0.frame.size == CGSize(width: 20, height: 20) && $0.frame.minY < 32
+        }) else { return }
+      let folder = child(panel, "folder")
+      func folderID(_ value: Any?) -> String? { text(value as? UUID ?? raw(value) as? UUID) }
+      let modelID = folderID(child(folder, "id") ?? folder)
+      for list in RTViews(RTRadianTabList) {
+        let owner = child(list, "folderEditor")
+        let ownsPanel = (child(owner, "view") as? NSView) === panel
+        guard ownsPanel || list.window === window.parent || list === editorList,
+          let id = (ownsPanel ? folderID(child(owner, "folderID")) : nil)
+            ?? modelID ?? (list === editorList ? editorID : nil),
+          items(list).contains(where: { $0.2 && $0.1 == id }) else { continue }
+        clearEditor()
+        editorPanel = panel
+        editorList = list
+        editorID = id
+        editorIcon = icon
+        if let value = choices[id], value.count == 2 {
+          CATransaction.begin()
+          CATransaction.setDisableActions(true)
+          let tint = FolderTint(icon, value, expanded: false)
+          editorTint = tint
+          tint.followArtwork(in: panel)
+          tint.update(open: false, scale: window.backingScaleFactor)
+          CATransaction.commit()
+        }
+        return
+      }
+    }
+  }
+
+  private static func pickFromEditor(_ event: NSEvent) -> Bool {
+    guard let panel = editorPanel, let window = panel.window, window === event.window,
+      let icon = editorIcon, icon.frame.insetBy(dx: -3, dy: -3).contains(
+        panel.convert(event.locationInWindow, from: nil)),
+      let list = editorList, let id = editorID,
+      let field = child(panel, "nameField") as? NSTextField else { return false }
+    if field.currentEditor() == nil { window.makeFirstResponder(field) }
+    guard let editor = field.currentEditor() else { return false }
+    // Use the native Return action so pending renames are preserved.
+    editor.doCommand(by: NSSelectorFromString("insertNewline:"))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak list] in
+      guard monitor != nil, let list, list.window != nil, editorPanel == nil || !window.isVisible,
+        let row = items(list).first(where: { $0.2 && $0.1 == id })?.0,
+        row.window != nil else { return }
+      show(row, id, true)
+    }
+    return true
+  }
+
   private static let iconAction = #selector(changeIcon(_:))
 
   private static func addMenuItem(_ menu: NSMenu) {
@@ -768,6 +845,7 @@ private final class Decoration {
     }
     if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
     menuObserver = nil
+    clearEditor()
     contextRow = nil
     contextID = nil
     pending.removeAllObjects()
@@ -787,6 +865,11 @@ private final class Decoration {
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
       contextID = nil
       let flags = e.modifierFlags.intersection([.option, .shift, .command, .control])
+      if e.type == .leftMouseDown && flags.isEmpty && pickFromEditor(e) { return nil }
+      if editorPanel == nil {
+        editorList = nil
+        editorID = nil
+      }
       let context = e.type == .rightMouseDown || flags == [.control]
       guard context || flags == [.option],
         let w = e.window, let root = w.contentView
@@ -798,7 +881,10 @@ private final class Decoration {
           for (view, id, folder) in items(row)
           where view.bounds.contains(view.convert(e.locationInWindow, from: nil)) {
             if context {
-              if !folder {
+              if folder {
+                editorList = row
+                editorID = id
+              } else {
                 contextRow = view
                 contextID = id
               }
