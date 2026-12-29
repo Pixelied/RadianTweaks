@@ -26,12 +26,12 @@ static void Install(RTPatch *patch) {
 
 RT_PATCH(SearchAliases) {
     .key = @"searchAliases",
-    .order = 111,
+    .order = 80,
     .title = @"Smart Search Shortcuts",
     .detail = @"Type yt and press Tab to search YouTube. Add your own shortcuts in Website Search.",
-    .section = @"Websites",
+    .section = @"Search",
     .color = RTColorPink,
-    .glyph = @"<circle cx='18' cy='18' r='10'/><path d='M25.5 25.5L35 35'/><path opacity='0.55' d='M14 18H22M18 14V22'/>",
+    .glyph = @"<path d='M21 11.6A9.5 9.5 0 1 0 27.6 26'/><path d='M26.5 27.5L33.5 34.5'/><path fill='white' stroke-width='1.5' d='M31.5 7.5L25.5 15.5H29.5L28 21.5L34.5 13H30.5Z'/>",
     .classes = RTClasses(RTRadianFieldCoordinator, RTRadianSearchSettings, RTRadianSettingsTextField),
     .available = Available,
     .install = Install,
