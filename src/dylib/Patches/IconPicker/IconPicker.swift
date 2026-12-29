@@ -182,7 +182,15 @@ private final class FolderTint {
   private let symbol = CALayer()
 
   private let preview: Bool
-  private let dark: Bool
+  private weak var host: CALayer?
+  private let ink: SIMD3<Double>
+  private let highlight: SIMD3<Double>
+  private let strength: Double
+  private var lastOrigin = CGPoint.zero
+  private var frameChange: NSKeyValueObservation?
+  private var transitionChange: NSKeyValueObservation?
+  private weak var transition: CALayer?
+  private var transitionFilter: CIFilter?
   private var expanded: Bool
   private var artworkChange: NSKeyValueObservation?
   private var lastBounds = CGRect.null
@@ -207,7 +215,7 @@ private final class FolderTint {
     let center = Double(pixels) / 2
     for py in 0..<pixels {
       for px in 0..<pixels {
-        var opacity = 0.0, white = 0.0
+        var opacity = 0.0, rim = 0.0
         for sy in 0..<8 {
           let y = (Double(py) + (Double(sy) + 0.5) / 8 - center) / height
           let factor = 1 - perspective * y
@@ -220,16 +228,16 @@ private final class FolderTint {
             let a = Double(source[v * 128 + u]) / 255
             let above = v >= 7 ? Double(source[(v - 7) * 128 + u]) / 255 : 0
             let edge = max(0, above - a) * 0.42
-            let stroke = a * (dark ? 0.68 : 0.54)
+            let stroke = a * strength
             opacity += stroke + edge * (1 - stroke)
-            white += (dark ? stroke : 0) + edge * (1 - stroke)
+            rim += edge * (1 - stroke)
           }
         }
         let i = (py * pixels + px) * 4
-        let gray = UInt8((white * 255 / 64).rounded())
-        dest[i] = gray
-        dest[i + 1] = gray
-        dest[i + 2] = gray
+        let rgb = (ink * (opacity - rim) + highlight * rim) * (255.0 / 64.0)
+        dest[i] = UInt8(clamping: Int(rgb.x.rounded()))
+        dest[i + 1] = UInt8(clamping: Int(rgb.y.rounded()))
+        dest[i + 2] = UInt8(clamping: Int(rgb.z.rounded()))
         dest[i + 3] = UInt8((opacity * 255 / 64).rounded())
       }
     }
@@ -253,30 +261,86 @@ private final class FolderTint {
     matrix?.setValue(channel(color.blueComponent), forKey: "inputBVector")
     filter = matrix
     if let matrix { layer.filters = (layer.filters ?? []) + [matrix] }
-    dark = color.redComponent * 0.213 + color.greenComponent * 0.715 + color.blueComponent * 0.072 < 0.34
-    if selection[0] != "folder-default" { layer.addSublayer(symbol) }
+    // Derive both bevel tones from the folder tint, independently of the UI theme.
+    let rgb = SIMD3<Double>(color.redComponent, color.greenComponent, color.blueComponent)
+    let white = SIMD3<Double>(repeating: 1)
+    func linear(_ x: Double) -> Double {
+      x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+    }
+    let luminance = 0.2126 * linear(rgb.x) + 0.7152 * linear(rgb.y) + 0.0722 * linear(rgb.z)
+    let lift = luminance < 0.18
+    ink = lift ? white * 0.82 + rgb * 0.18 : rgb * 0.19
+    highlight = rgb * 0.32 + white * 0.68
+    strength = lift ? 0.85 : 0.72
+    if preview { attach(to: layer.superlayer) }
+  }
+
+  // Keep the symbol outside both the still artwork and the temporary animation.
+  // Neither swapping the image nor hiding that layer should hide the symbol.
+  private func attach(to parent: CALayer?) {
+    guard value[0] != "folder-default", let parent, symbol.superlayer !== parent else { return }
+    host = parent
+    symbol.zPosition = 1
+    symbol.actions = ["contents": NSNull(), "opacity": NSNull(), "position": NSNull()]
+    parent.addSublayer(symbol)
+  }
+
+  private func detachTransition() {
+    if let layer = transition, let effect = transitionFilter {
+      let kept = (layer.filters ?? []).filter { ($0 as? CIFilter) !== effect }
+      layer.filters = kept.isEmpty ? nil : kept
+    }
+    transition = nil
+    transitionFilter = nil
+  }
+
+  private func syncTransition() {
+    guard let host, let target, let filter else { return }
+    let animated = host.sublayers?.first {
+      $0 !== target && $0 !== symbol && $0.frame == target.frame && !$0.isHidden
+    }
+    guard animated !== transition else { return }
+    detachTransition()
+    if let animated, let copy = filter.copy() as? CIFilter {
+      transition = animated
+      transitionFilter = copy
+      animated.filters = (animated.filters ?? []) + [copy]
+    }
   }
 
   // Radian can swap folder artwork without laying out the row.
   func followArtwork(in row: NSView) {
-    guard symbol.superlayer != nil else { return }
-    artworkChange = target?.observe(\.contents, options: []) { [weak self, weak row] _, _ in
-      DispatchQueue.main.async {
-        guard let self, let row, let open = child(row, "expanded") as? Bool else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        self.update(open: open, scale: row.window?.backingScaleFactor)
-        CATransaction.commit()
-      }
+    host = row.layer
+    attach(to: host)
+    syncTransition()
+    let changed = { [weak self, weak row] in
+      guard let self, let row else { return }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      self.attach(to: row.layer)
+      self.syncTransition()
+      self.update(open: child(row, "expanded") as? Bool, scale: row.window?.backingScaleFactor)
+      CATransaction.commit()
+    }
+    artworkChange = target?.observe(\.contents, options: []) { _, _ in
+      DispatchQueue.main.async { changed() }
+    }
+    frameChange = target?.observe(\.position, options: []) { _, _ in changed() }
+    transitionChange = row.layer?.observe(\.sublayers, options: []) { _, _ in
+      DispatchQueue.main.async { changed() }
     }
   }
 
   func update(open: Bool? = nil, scale: CGFloat? = nil) {
-    guard let layer = target, symbol.superlayer != nil else { return }
+    guard let layer = target, let host, symbol.superlayer != nil else { return }
     let b = layer.bounds
+    let origin = layer.superlayer === host ? layer.frame.origin : lastOrigin
     let density = max(1, scale ?? layer.contentsScale)
     let state = open ?? expanded
-    guard !b.isEmpty, state != expanded || b != lastBounds || density != lastScale else { return }
+    let redraw = state != expanded || b != lastBounds || density != lastScale
+    guard !b.isEmpty, redraw || origin != lastOrigin else { return }
+    let moving = state != expanded && !lastBounds.isNull && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    lastOrigin = origin
     expanded = state
     lastBounds = b
     lastScale = density
@@ -287,12 +351,25 @@ private final class FolderTint {
     let x = ((b.midX - size / 2) * density).rounded() / density
     let y = ((b.midY + offset - size / 2) * density).rounded() / density
     symbol.contentsScale = density
-    symbol.contents = relief(pixels: pixels, side: side)
-    symbol.frame = CGRect(x: x, y: y, width: size, height: size)
+    if redraw, let image = relief(pixels: pixels, side: side) { symbol.contents = image }
+    let start = symbol.presentation()?.position ?? symbol.position
+    symbol.frame = CGRect(x: origin.x + x, y: origin.y + y, width: size, height: size)
+    if moving {
+      let slide = CABasicAnimation(keyPath: "position")
+      slide.fromValue = NSValue(point: start)
+      slide.toValue = NSValue(point: symbol.position)
+      slide.duration = 0.16
+      slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      symbol.add(slide, forKey: "folderPosition")
+    }
   }
 
   func remove() {
     artworkChange?.invalidate()
+    frameChange?.invalidate()
+    transitionChange?.invalidate()
+    detachTransition()
+    host = nil
     symbol.removeFromSuperlayer()
     if let layer = target, let filter, let filters = layer.filters {
       let remaining = filters.filter { ($0 as? CIFilter) !== filter }
