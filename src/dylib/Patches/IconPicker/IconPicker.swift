@@ -181,35 +181,63 @@ private final class FolderTint {
   private let filter: CIFilter?
   private let symbol = CALayer()
 
-  // The sidebar is top-down, while the preview uses AppKit's bottom-up coordinates.
   private let preview: Bool
+  private let dark: Bool
+  private var expanded: Bool
+  private var artworkChange: NSKeyValueObservation?
+  private var lastBounds = CGRect.null
+  private var lastScale: CGFloat = 0
 
-  // Use the icon's alpha as a height map. The lower bevel catches light,
-  // while the recessed stroke leaves the folder's own shading visible.
-  private static func relief(_ name: String, dark: Bool) -> CGImage? {
-    guard let mask = Art.render([name, "FFFFFF"]) else { return nil }
-    let size = 64
-    guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
-      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    let box = CGRect(x: 2, y: 3, width: 60, height: 60)
-    let lip = box.offsetBy(dx: 0, dy: -3)
-    ctx.setAlpha(dark ? 0.72 : 0.56)
-    ctx.draw(mask, in: lip)
-    ctx.setAlpha(1)
-    ctx.setBlendMode(.destinationOut)
-    ctx.draw(mask, in: box)
-    ctx.setBlendMode(.normal)
-    ctx.clip(to: box, mask: mask)
-    ctx.setFillColor(gray: dark ? 1 : 0, alpha: dark ? 0.42 : 0.34)
-    ctx.fill(box)
-    ctx.clip(to: lip, mask: mask)
-    ctx.setFillColor(gray: 0, alpha: 0.18)
-    ctx.fill(box)
-    return ctx.makeImage()
+  // Project the SVG onto the front flap before reducing it to display pixels.
+  // Sampling the bevel and the stroke together avoids a second resampling by CA.
+  private func relief(pixels: Int, side: Double) -> CGImage? {
+    guard let mask = Art.render([value[0], "FFFFFF"]),
+      let alpha = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8,
+        bytesPerRow: 128, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+      let out = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
+        bytesPerRow: pixels * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+      let source = alpha.data?.assumingMemoryBound(to: UInt8.self),
+      let dest = out.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    alpha.interpolationQuality = .high
+    alpha.draw(mask, in: CGRect(x: 0, y: 0, width: 128, height: 128))
+    let width = side * (expanded ? 0.35 : 0.32)
+    let height = side * (expanded ? 0.267 : 0.32)
+    let perspective = expanded ? 0.13 : 0.0
+    let center = Double(pixels) / 2
+    for py in 0..<pixels {
+      for px in 0..<pixels {
+        var opacity = 0.0, white = 0.0
+        for sy in 0..<8 {
+          let y = (Double(py) + (Double(sy) + 0.5) / 8 - center) / height
+          let factor = 1 - perspective * y
+          let v = Int((0.5 + (y - perspective * 0.25) / factor) * 128)
+          guard v >= 0, v < 128 else { continue }
+          for sx in 0..<8 {
+            let x = (Double(px) + (Double(sx) + 0.5) / 8 - center) / width
+            let u = Int((0.5 + x / factor) * 128)
+            guard u >= 0, u < 128 else { continue }
+            let a = Double(source[v * 128 + u]) / 255
+            let above = v >= 7 ? Double(source[(v - 7) * 128 + u]) / 255 : 0
+            let edge = max(0, above - a) * 0.42
+            let stroke = a * (dark ? 0.68 : 0.54)
+            opacity += stroke + edge * (1 - stroke)
+            white += (dark ? stroke : 0) + edge * (1 - stroke)
+          }
+        }
+        let i = (py * pixels + px) * 4
+        let gray = UInt8((white * 255 / 64).rounded())
+        dest[i] = gray
+        dest[i + 1] = gray
+        dest[i + 2] = gray
+        dest[i + 3] = UInt8((opacity * 255 / 64).rounded())
+      }
+    }
+    return out.makeImage()
   }
 
-  init(_ layer: CALayer, _ selection: [String], preview: Bool = false) {
+  init(_ layer: CALayer, _ selection: [String], expanded: Bool, preview: Bool = false) {
+    self.expanded = expanded
     self.preview = preview
     target = layer
     value = selection
@@ -225,29 +253,46 @@ private final class FolderTint {
     matrix?.setValue(channel(color.blueComponent), forKey: "inputBVector")
     filter = matrix
     if let matrix { layer.filters = (layer.filters ?? []) + [matrix] }
-    if selection[0] != "folder-default" {
-      let light =
-        color.redComponent * 0.213 + color.greenComponent * 0.715 + color.blueComponent * 0.072
-      symbol.contents = Self.relief(selection[0], dark: light < 0.34)
-      symbol.contentsGravity = .resizeAspect
-      layer.addSublayer(symbol)
-    }
-    update()
+    dark = color.redComponent * 0.213 + color.greenComponent * 0.715 + color.blueComponent * 0.072 < 0.34
+    if selection[0] != "folder-default" { layer.addSublayer(symbol) }
   }
 
-  func update() {
-    guard let layer = target else { return }
-    guard symbol.contents != nil else { return }
+  // Radian can swap folder artwork without laying out the row.
+  func followArtwork(in row: NSView) {
+    guard symbol.superlayer != nil else { return }
+    artworkChange = target?.observe(\.contents, options: []) { [weak self, weak row] _, _ in
+      DispatchQueue.main.async {
+        guard let self, let row, let open = child(row, "expanded") as? Bool else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.update(open: open, scale: row.window?.backingScaleFactor)
+        CATransaction.commit()
+      }
+    }
+  }
+
+  func update(open: Bool? = nil, scale: CGFloat? = nil) {
+    guard let layer = target, symbol.superlayer != nil else { return }
     let b = layer.bounds
-    // The front panel spans about 45% to 87% of the native artwork.
-    let size = min(b.width, b.height) * 0.36
-    let offset = b.height * (preview ? -0.16 : 0.16)
-    let frame = CGRect(
-      x: b.midX - size / 2, y: b.midY + offset - size / 2, width: size, height: size)
-    if symbol.frame != frame { symbol.frame = frame }
+    let density = max(1, scale ?? layer.contentsScale)
+    let state = open ?? expanded
+    guard !b.isEmpty, state != expanded || b != lastBounds || density != lastScale else { return }
+    expanded = state
+    lastBounds = b
+    lastScale = density
+    let side = min(b.width, b.height) * density
+    let pixels = max(2, Int(ceil(side * 0.21)) * 2)
+    let size = CGFloat(pixels) / density
+    let offset = b.height * (expanded ? 0.15 : 0.1125) * (preview ? -1 : 1)
+    let x = ((b.midX - size / 2) * density).rounded() / density
+    let y = ((b.midY + offset - size / 2) * density).rounded() / density
+    symbol.contentsScale = density
+    symbol.contents = relief(pixels: pixels, side: side)
+    symbol.frame = CGRect(x: x, y: y, width: size, height: size)
   }
 
   func remove() {
+    artworkChange?.invalidate()
     symbol.removeFromSuperlayer()
     if let layer = target, let filter, let filters = layer.filters {
       let remaining = filters.filter { ($0 as? CIFilter) !== filter }
@@ -258,6 +303,7 @@ private final class FolderTint {
 
 private struct FolderPreview: NSViewRepresentable {
   let original: CALayer
+  let expanded: Bool
   let value: [String]
   final class PreviewView: NSView {
     var tint: FolderTint?
@@ -265,7 +311,7 @@ private struct FolderPreview: NSViewRepresentable {
     override func layout() {
       super.layout()
       artwork.frame = bounds
-      tint?.update()
+      tint?.update(scale: window?.backingScaleFactor)
     }
   }
   func makeNSView(context: Context) -> PreviewView {
@@ -282,13 +328,15 @@ private struct FolderPreview: NSViewRepresentable {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     view.tint?.remove()
-    view.tint = FolderTint(view.artwork, value, preview: true)
+    view.tint = FolderTint(view.artwork, value, expanded: expanded, preview: true)
+    view.tint?.update(scale: view.window?.backingScaleFactor)
     CATransaction.commit()
   }
 }
 
 private struct PickerPanel: View {
   let folderLayer: CALayer?
+  let expanded: Bool
   let folder: Bool
   let save: ([String]?) -> Void
   @State var name: String
@@ -412,7 +460,7 @@ private struct PickerPanel: View {
         }.help("Back to icons")
         HStack(spacing: 7) {
           if let folderLayer {
-            FolderPreview(original: folderLayer, value: [name, hex]).frame(width: 25, height: 25)
+            FolderPreview(original: folderLayer, expanded: expanded, value: [name, hex]).frame(width: 25, height: 25)
           } else if let cg = Art.render([name, displayHex]) {
             Image(decorative: cg, scale: 2).resizable().frame(width: 21, height: 21)
           }
@@ -707,6 +755,7 @@ private final class Decoration {
       ?? (folder ? ["folder-default", FolderTint.nativeBlue] : ["star", "4285F4"])
     let panel = PickerPanel(
       folderLayer: folder ? child(row, "iconLayer") as? CALayer : nil,
+      expanded: folder && (child(row, "expanded") as? Bool ?? false),
       folder: folder,
       save: { [weak row] result in
         choices[id] = result
@@ -734,14 +783,16 @@ private final class Decoration {
         guard let stored = choices[id], stored.count == 2 else { continue }
         if folder {
           guard let layer = child(row, "iconLayer") as? CALayer else { continue }
+          let open = child(row, "expanded") as? Bool ?? false
           let key = ObjectIdentifier(layer)
           seen.insert(key)
           if tintedFolders[key]?.target !== layer || tintedFolders[key]?.value != stored {
             tintedFolders[key]?.remove()
-            tintedFolders[key] = FolderTint(layer, stored)
+            tintedFolders[key] = FolderTint(layer, stored, expanded: open)
+            tintedFolders[key]?.followArtwork(in: row)
           }
           tintedFolders[key]?.list = view
-          tintedFolders[key]?.update()
+          tintedFolders[key]?.update(open: open, scale: row.window?.backingScaleFactor)
           continue
         }
         let dark = row.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
