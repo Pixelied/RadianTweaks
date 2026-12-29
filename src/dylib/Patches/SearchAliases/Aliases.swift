@@ -34,28 +34,55 @@ struct Website {
         }
     }
 
-    // Let Radian make the offer, chip and query. Only lend its resolver one
-    // shortcut while it handles that exact edit. Never write searchPreferences.
-    @objc static func match(_ field: Any, coordinator: NSObject, run: () -> Void) {
-        guard let field = field as? NSTextField, let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText(),
-              let model = Mirror(reflecting: coordinator).descendant("parent", "autocomplete", 0),
-              Mirror(reflecting: model).descendant("_siteSearch", 0) == nil else { return run() }
-        var input = editor.string
-        if input.last == " " { input.removeLast() }
-        guard !input.isEmpty, !input.contains(where: \.isWhitespace) else { return run() }
-        let word = input.lowercased()
+    private static var ours: UnsafeRawPointer?  // the code of the function that replaces a field's own
+    private static var typed: String?  // while Radian handles an edit, before it's in the model
+
+    /// Runs Radian's handling of an edit, once its search field also knows the extra shortcuts.
+    @objc static func edit(_ field: Any?, coordinator: NSObject, run: () -> Void) {
+        if let model = Mirror(reflecting: coordinator).descendant("parent", "autocomplete", 0) { attach(model as AnyObject) }
+        typed = (field as? NSTextField)?.currentEditor()?.string
+        defer { typed = nil }
+        run()
+    }
+
+    // The search field asks for the website searches when it handles an edit, when you press Tab, and again
+    // when it draws the hint. Answer with the typed shortcut in place of its site's own, so that Radian
+    // does the rest. Its preferences stay as they are. The field gets a new function each time it opens.
+    private static func attach(_ model: AnyObject) {
+        guard let owner = object_getClass(model), let type = Layout.type(of: "search", in: owner), let router = Layout.result(ofFunctionWithoutParameters: type),
+              Layout.fields(ofStruct: router).contains(where: { $0.name == "siteSearches" }),
+              Layout.type(of: "_text", in: owner) == String.self,
+              let search = class_getInstanceVariable(owner, "search"), let text = class_getInstanceVariable(owner, "_text") else { return }
+        let memory = Unmanaged.passUnretained(model).toOpaque(), code = (memory + ivar_getOffset(search)).assumingMemoryBound(to: UnsafeRawPointer?.self)
+        guard ours == nil || code.pointee != ours else { return }
+        func wrap<Router>(_: Router.Type) {
+            // Returned in memory, which is how a function that returns any type at all does it. Smaller ones use registers.
+            guard MemoryLayout<Router>.size > 32 else { return }
+            let place = (memory + ivar_getOffset(search)).assumingMemoryBound(to: (() -> Router).self)
+            let read = place.pointee
+            place.pointee = { [weak model] in
+                var router = read()
+                guard let model, Thread.isMainThread, RTPatchOn("searchAliases") else { return router }
+                let text = typed ?? (memory + ivar_getOffset(text)).assumingMemoryBound(to: String.self).pointee
+                withUnsafeMutablePointer(to: &router) { lend(text, to: Value(Router.self, at: $0, in: model), model) }
+                return router
+            }
+            ours = code.pointee
+        }
+        _openExistential(router, do: wrap)
+    }
+
+    private static func lend(_ text: String, to router: Value, _ model: AnyObject) {
+        let word = (text.last == " " ? String(text.dropLast()) : text).lowercased()
+        guard !word.isEmpty, !word.contains(where: \.isWhitespace) else { return }
         let matches = saved.filter { $0.value.contains(word) }
-        guard !matches.isEmpty, let list = Website.list(in: field.window) else { return run() }
+        guard !matches.isEmpty, Mirror(reflecting: model).descendant("_siteSearch", 0) == nil, let list = router["siteSearches"] else { return }
         let entries = list.elements
         let sites = entries.compactMap(Website.init)
         // Ignore aliases of deleted sites. A newly assigned native shortcut always wins.
         let owners = sites.indices.filter { matches[sites[$0].id] != nil }
-        guard sites.count == entries.count, nativeOwner(word, sites: sites) == nil,
-              owners.count == 1, let index = owners.first else { return run() }
-        let original = Value(copying: list)
+        guard sites.count == entries.count, nativeOwner(word, sites: sites) == nil, owners.count == 1, let index = owners.first else { return }
         entries[index]["shortcut"]?.set(word)
         list.set(elements: entries)
-        defer { list.set(original) }
-        run()
     }
 }
