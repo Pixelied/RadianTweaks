@@ -42,7 +42,7 @@ private final class Bubble: NSView {
         }
     }
 
-    let clear = RTPatchOn("swipeClear") && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    let clear = !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     private let host = NSHostingView(rootView: Sheet(outline: Path(), clear: false))
     private let forward: Bool
     private let scale: CGFloat
@@ -86,9 +86,8 @@ private final class Bubble: NSView {
     private let transition = CAGradientLayer()
     private let backdrop = CAGradientLayer()
     private let pageMask = CAShapeLayer(), borderMask = CAShapeLayer()
-    private let surface = CALayer(), rim = CAShapeLayer(), arrow = CAShapeLayer()
-    private let sheen = CAGradientLayer(), lens = CAShapeLayer()
-    private let bubble: Bubble?
+    private let surface = CALayer(), arrow = CAShapeLayer()
+    private let bubble: Bubble
     private let scale: CGFloat = 29.0 / 22
     private var link: CADisplayLink?
     private var swipe: Swipe
@@ -122,7 +121,7 @@ private final class Bubble: NSView {
         drop.backing.removeFromSuperlayer()
         for tint in drop.tints { tint.removeFromSuperlayer() }
         drop.surface.removeFromSuperlayer()
-        drop.bubble?.removeFromSuperview()
+        drop.bubble.removeFromSuperview()
         objc_setAssociatedObject(view, &key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
@@ -139,7 +138,7 @@ private final class Bubble: NSView {
         indicator = view
         swipe = sample
         let dark = root.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        bubble = RTPatchOn("swipeGlass") ? Bubble(forward: sample.forward, scale: scale) : nil
+        bubble = Bubble(forward: sample.forward, scale: scale)
         super.init()
 
         // Radian cuts the page out of its backdrop too. Extend just this patch of
@@ -184,12 +183,10 @@ private final class Bubble: NSView {
         surface.anchorPoint = .zero
         surface.bounds = CGRect(x: 0, y: -60, width: 108, height: 120)
         surface.masksToBounds = true
-        for shape in [rim, arrow, lens] {
-            shape.contentsScale = view.window?.backingScaleFactor ?? 2
-            shape.fillColor = nil
-            shape.lineJoin = .round
-            shape.lineCap = .round
-        }
+        arrow.contentsScale = view.window?.backingScaleFactor ?? 2
+        arrow.fillColor = nil
+        arrow.lineJoin = .round
+        arrow.lineCap = .round
         arrow.lineWidth = 2.55
         arrow.strokeColor = dark ? NSColor.white.cgColor : NSColor.black.cgColor
         let path = CGMutablePath()
@@ -197,57 +194,28 @@ private final class Bubble: NSView {
         path.addLine(to: CGPoint(x: -3.5, y: 0))
         path.addLine(to: CGPoint(x: 3.5, y: 7))
         arrow.path = path
-        // AppKit can reorder the backing layers when the sidebar changes.
-        if let bubble {
-            arrow.shadowColor = dark ? NSColor.black.cgColor : NSColor.white.cgColor
-            arrow.shadowOpacity = 0.36
-            arrow.shadowOffset = CGSize(width: 0, height: 1)
-            arrow.shadowRadius = 1.6
-            // Crossfade at the join only. Keep some of the actual space behind
-            // the page all the way through separation, even under the far rim.
-            // Regular glass diffuses more of the background than clear glass.
-            for fade in [transition, backdrop] {
-                fade.colors = [0, 0.035, 0.5, 0.965, 1].map { NSColor.black.withAlphaComponent($0).cgColor }
-                fade.locations = [0, 0.15, 0.5, 0.85, 1]
-                let start: CGFloat = fade === transition ? 0.055 : 0
-                fade.startPoint = CGPoint(x: sample.forward ? 1 - start : start, y: 0.5)
-                let span: CGFloat = fade === transition ? 0.24 : 0.47
-                fade.endPoint = CGPoint(x: sample.forward ? 1 - span : span, y: 0.5)
-            }
-            bubble.layer?.mask = transition
-            backdrop.opacity = bubble.clear ? 0.48 : 0.38
-            pageMask.addSublayer(backdrop)
-            bubble.alphaValue = 0
-            root.addSubview(bubble, positioned: .above, relativeTo: pane)
-            bubble.layer?.zPosition = 1
-        } else {
-            // A hard cut at x = 0 would leave a straight seam in the translucent frame.
-            let blend = CAGradientLayer()
-            blend.frame = surface.bounds
-            blend.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
-            blend.startPoint = CGPoint(x: 0, y: 0.5)
-            blend.endPoint = CGPoint(x: 0.14, y: 0.5)
-            surface.mask = blend
-
-            surface.addSublayer(rim)
-            surface.addSublayer(sheen)
-            sheen.frame = surface.bounds
-            sheen.mask = lens
-            lens.frame = sheen.bounds
-            lens.bounds = surface.bounds
-            lens.fillColor = NSColor.black.cgColor
-            sheen.colors = [0.27, 0.035, 0, 0.10].map { NSColor.white.withAlphaComponent($0).cgColor }
-            sheen.locations = [0, 0.37, 0.76, 1]
-            sheen.startPoint = CGPoint(x: 0.55, y: 0.31)
-            sheen.endPoint = CGPoint(x: 0.44, y: 0.69)
-            rim.lineWidth = 0.8
-            rim.strokeColor = NSColor.white.withAlphaComponent(0.35).cgColor
-            rim.fillColor = NSColor.white.withAlphaComponent(0.035).cgColor
-            rim.shadowColor = NSColor.black.cgColor
-            rim.shadowRadius = 5
-            rim.shadowOffset = CGSize(width: 1, height: 2)
-            rim.shadowOpacity = 0.14
+        arrow.shadowColor = dark ? NSColor.black.cgColor : NSColor.white.cgColor
+        arrow.shadowOpacity = 0.36
+        arrow.shadowOffset = CGSize(width: 0, height: 1)
+        arrow.shadowRadius = 1.6
+        // Crossfade at the join only. Keep some of the actual space behind
+        // the page all the way through separation, even under the far rim.
+        // Regular glass diffuses more of the background than clear glass.
+        for fade in [transition, backdrop] {
+            fade.colors = [0, 0.035, 0.5, 0.965, 1].map { NSColor.black.withAlphaComponent($0).cgColor }
+            fade.locations = [0, 0.15, 0.5, 0.85, 1]
+            let start: CGFloat = fade === transition ? 0.055 : 0
+            fade.startPoint = CGPoint(x: sample.forward ? 1 - start : start, y: 0.5)
+            let span: CGFloat = fade === transition ? 0.24 : 0.47
+            fade.endPoint = CGPoint(x: sample.forward ? 1 - span : span, y: 0.5)
         }
+        bubble.layer?.mask = transition
+        backdrop.opacity = bubble.clear ? 0.48 : 0.38
+        pageMask.addSublayer(backdrop)
+        bubble.alphaValue = 0
+        root.addSubview(bubble, positioned: .above, relativeTo: pane)
+        // AppKit can reorder the backing layers when the sidebar changes.
+        bubble.layer?.zPosition = 1
         surface.addSublayer(arrow)
 
         // Continue the pane's own stroke around the moving contour.
@@ -353,25 +321,17 @@ private final class Bubble: NSView {
         let cutout = CGMutablePath()
         borderMask.frame = pane.bounds.insetBy(dx: -1, dy: -1)
         cutout.addRect(borderMask.bounds)
-        if drop.shoulder > 0 {
+        if drop.shoulder > 0, let edge = border?.layer?.convert(CGPoint(x: x, y: y), from: pane.layer) {  // it counts from the bottom
             let h = scale * drop.shoulder
-            cutout.addRect(CGRect(x: x, y: y + 1 - h, width: 2, height: 2 * h))
+            cutout.addRect(CGRect(x: edge.x, y: edge.y + 1 - h, width: 2, height: 2 * h))
         }
         borderMask.path = cutout
         edge.path = drop.contour
         surface.position = root.convert(CGPoint(x: x, y: y + surface.bounds.minY * scale), from: pane)
         surface.setAffineTransform(CGAffineTransform(scaleX: sign * scale, y: scale))
-        if let bubble {
-            backdrop.frame = strip
-            transition.frame = CGRect(origin: .zero, size: strip.size)
-            bubble.update(frame: root.convert(strip, from: pane), drop: drop, brightness: brightness)
-        } else {
-            lens.path = drop.contour
-            sheen.opacity = Float(brightness)
-            rim.path = drop.contour
-            rim.shadowPath = drop.contour
-            rim.opacity = Float(brightness)
-        }
+        backdrop.frame = strip
+        transition.frame = CGRect(origin: .zero, size: strip.size)
+        bubble.update(frame: root.convert(strip, from: pane), drop: drop, brightness: brightness)
         arrow.position = CGPoint(x: drop.center - 1, y: 0)
         arrow.opacity = Float(drop.ink * (0.7 + 0.3 * min(1, split)))
         arrow.setAffineTransform(CGAffineTransform(scaleX: drop.radius / 22, y: drop.radius / 22))

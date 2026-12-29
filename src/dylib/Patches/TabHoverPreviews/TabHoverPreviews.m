@@ -45,13 +45,11 @@ RT_PATCH(TabHoverPreviews) {
 
 static void Changed(RTPatch *patch) { [RTTabPreviews dismiss]; }
 
-#define DETAIL(name, preference, position, label, initial) \
+#define DETAIL(name, preference, position, label) \
     RT_PATCH(name) { .key = @preference, .partOf = @"tabHoverPreviews", .order = position, .section = @"Sidebar", \
-                     .title = @label, .onByDefault = initial, .apply = Changed }
+                     .title = @label, .onByDefault = YES, .apply = Changed }
 
-DETAIL(PreviewThumbnail, "previewThumbnail", 32, "Page Thumbnail", YES);
-DETAIL(PreviewTitle, "previewTitle", 33, "Tab Title", YES);
-DETAIL(PreviewURL, "previewURL", 34, "Short URL", YES);
-DETAIL(PreviewMemory, "previewMemory", 35, "Estimated Memory", YES);
-DETAIL(PreviewGlass, "previewGlass", 36, "Liquid Glass", YES);
-DETAIL(PreviewClear, "previewClear", 37, "Clear Glass", NO);
+DETAIL(PreviewThumbnail, "previewThumbnail", 32, "Page Thumbnail");
+DETAIL(PreviewTitle, "previewTitle", 33, "Tab Title");
+DETAIL(PreviewURL, "previewURL", 34, "Short URL");
+DETAIL(PreviewMemory, "previewMemory", 35, "Estimated Memory");

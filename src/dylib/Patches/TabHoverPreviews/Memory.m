@@ -25,8 +25,9 @@ typedef struct Manager {
 static Manager *manager;
 void RTEndPreviewMemory(void) { RTRelease(manager); manager = NULL; }
 
+// 0 until the task manager has its first sample, and -1 if there won't be one.
 int64_t RTPreviewMemory(NSView *container) {
-    if (!container || !NSThread.isMainThread || !RTStartCEF()) return 0;
+    if (!container || !NSThread.isMainThread || !RTStartCEF()) return -1;
     static Manager *(*get)(void);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -37,13 +38,13 @@ int64_t RTPreviewMemory(NSView *container) {
             dlclose(cef);
         }
     });
-    if (!get) return 0;
+    if (!get) return -1;
     NSIndexSet *browsers = RTBrowsers();
-    if (!browsers) return 0;
+    if (!browsers) return -1;
     for (NSUInteger i = browsers.firstIndex; i != NSNotFound; i = [browsers indexGreaterThanIndex:i]) {
         if (RTBrowserView((int)i).superview != container) continue;
         if (!manager) manager = get();
-        if (!manager) return 0;
+        if (!manager) return -1;
         int64_t bytes = 0;
         if (manager->base.size == sizeof(Manager) && manager->task && manager->info) {
             int64_t task = manager->task(manager, (int)i);
@@ -54,5 +55,5 @@ int64_t RTPreviewMemory(NSView *container) {
         }
         return bytes;
     }
-    return 0;
+    return -1;
 }

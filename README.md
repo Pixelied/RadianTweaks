@@ -24,15 +24,13 @@ To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks
 
 ## Liquid Swipe Navigation
 
-In **Tweaks → Websites**, open **Liquid Swipe Navigation** and turn it on. Swipe back or forward and the arrow stretches out from the edge of the page. Release when it comes free to navigate, or slide back to cancel. Radian controls the threshold and trackpad feedback. With Reduce Motion on, Radian keeps its usual indicator.
+Turn on **Liquid Swipe Navigation** in **Tweaks → Sidebar**. Swipe back or forward and the arrow stretches out from the edge of the page. Release when it comes free to navigate, or slide back to cancel. Radian controls the threshold and trackpad feedback. With Reduce Motion on, Radian keeps its usual indicator.
 
 ## Tab Hover Previews
 
-In **Tweaks → Sidebar**, open **Tab Hover Previews** and turn it on. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot. Hovering keeps sleeping tabs asleep.
+In **Tweaks → Sidebar**, open **Tab Hover Previews** and turn it on. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot, so tabs that are on screen don’t have one. Hovering keeps sleeping tabs asleep.
 
 **Estimated memory** shows the main renderer’s footprint from CEF’s task manager. It can include shared work or leave out other processes. Missing details are omitted. If none of the selected details are available, the preview stays hidden.
-
-Previews and swipe navigation have independent **Liquid Glass** and **Clear Glass** switches. Previews start with regular glass and swipes with clear glass.
 
 ## Multiple Search Shortcuts
 

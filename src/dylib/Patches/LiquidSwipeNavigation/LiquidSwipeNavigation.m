@@ -54,10 +54,10 @@ static NSString *Verify(RTPatch *patch) {
 
 RT_PATCH(LiquidSwipeNavigation) {
     .key = @"liquidSwipeNavigation",
-    .order = 115,
+    .order = 26,
     .title = @"Liquid Swipe Navigation",
     .detail = @"Back and forward gestures pull a glass arrow out of your space’s border.",
-    .section = @"Websites",
+    .section = @"Sidebar",
     .color = RTColorBlue,
     .glyph = @"<path opacity='0.55' d='M8 7C8 14 14 14 19 12A11 11 0 1 1 19 32C14 30 8 30 8 37'/>"
               "<path d='M26 16L20 22L26 28'/>",
@@ -67,11 +67,3 @@ RT_PATCH(LiquidSwipeNavigation) {
     .apply = Apply,
     .verify = Verify,
 };
-
-// Keep the same material for the lifetime of a gesture.
-#define SWIPE_OPTION(name, preference, position, label) \
-    RT_PATCH(name) { .key = @preference, .partOf = @"liquidSwipeNavigation", .order = position, \
-                     .section = @"Websites", .title = @label, .onByDefault = YES }
-
-SWIPE_OPTION(SwipeGlass, "swipeGlass", 116, "Liquid Glass");
-SWIPE_OPTION(SwipeClear, "swipeClear", 117, "Clear Glass");

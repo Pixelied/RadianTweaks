@@ -1,30 +1,30 @@
 import AppKit
 
-private final class Preview: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+/// What's on the card, laid out from the bottom up. Missing details take no space.
+private final class Contents: NSView {
+    private var memory: NSTextField?
+    let hasPhoto: Bool
 
-    // Build a fresh card for each tab. A missing snapshot or sample takes no space.
     init?(_ details: Details, width: CGFloat) {
-        let body = NSView()
+        hasPhoto = details.image != nil
+        super.init(frame: .zero)
         var height: CGFloat = 0
-        func line(_ text: String?, size: CGFloat, weight: NSFont.Weight, opacity: CGFloat) {
-            guard let text, !text.isEmpty else { return }
+        func line(_ text: String?, font: NSFont, opacity: CGFloat) -> NSTextField? {
+            guard let text, !text.isEmpty else { return nil }
             let label = NSTextField(labelWithString: text)
-            label.font = .systemFont(ofSize: size, weight: weight)
+            label.font = font
             label.textColor = .labelColor
             label.alphaValue = opacity
             label.lineBreakMode = .byTruncatingTail
             let h = ceil(label.intrinsicContentSize.height)
             label.frame = NSRect(x: 14, y: height == 0 ? 12 : height + 3, width: width - 28, height: h)
             height = label.frame.maxY
-            body.addSubview(label)
+            addSubview(label)
+            return label
         }
-        if details.bytes > 0 {
-            let used = ByteCountFormatter.string(fromByteCount: details.bytes, countStyle: .memory)
-            line("Estimated memory   \(used)", size: 11, weight: .regular, opacity: 0.82)
-        }
-        line(details.address, size: 12, weight: .regular, opacity: 0.82)
-        line(details.title, size: 13, weight: .semibold, opacity: 1)
+        memory = line(details.memory, font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular), opacity: 0.82)
+        _ = line(details.address, font: .systemFont(ofSize: 12), opacity: 0.82)
+        _ = line(details.title, font: .systemFont(ofSize: 13, weight: .semibold), opacity: 1)
         if let image = details.image {
             let photo = NSView(frame: NSRect(x: 6, y: height > 0 ? height + 10 : 6, width: width - 12, height: round((width - 12) * 0.58)))
             photo.wantsLayer = true
@@ -36,50 +36,98 @@ private final class Preview: NSView {
             let crop = photo.bounds.height * CGFloat(image.width) / (photo.bounds.width * CGFloat(image.height))
             photo.layer?.contentsRect = CGRect(x: 0, y: max(0, 1 - crop), width: 1, height: min(1, crop))
             photo.layer?.contentsGravity = .resizeAspectFill
-            body.addSubview(photo)
+            addSubview(photo)
             height = photo.frame.maxY + 6
         } else if height > 0 {
             height += 12
         }
         guard height > 0 else { return nil }
-        body.frame = NSRect(x: 0, y: 0, width: width, height: height)
-        super.init(frame: body.frame)
-        if RTPatchOn("previewGlass") {
-            let glass = NSGlassEffectView(frame: bounds)
-            if RTPatchOn("previewClear") && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-                glass.style = .clear
-                // Clear glass can sit on a page opposite to the window's
-                // appearance. Let AppKit tint its own material for legibility.
-                glass.tintColor = NSColor(name: nil) { appearance in
-                    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                        ? NSColor.black.withAlphaComponent(0.65) : NSColor.white.withAlphaComponent(0.60)
-                }
-            } else {
-                glass.style = .regular
-            }
-            glass.cornerRadius = 18
-            glass.contentView = body
-            addSubview(glass)
-        } else {
-            let panel = NSVisualEffectView(frame: bounds)
-            panel.material = .popover
-            panel.blendingMode = .withinWindow
-            panel.wantsLayer = true
-            panel.layer?.cornerRadius = 18
-            panel.layer?.cornerCurve = .continuous
-            panel.layer?.masksToBounds = true
-            panel.addSubview(body)
-            addSubview(panel)
+        setFrameSize(NSSize(width: width, height: height))
+        autoresizingMask = .minYMargin  // stays at the top while the card changes height
+    }
+
+    func update(_ details: Details) { memory?.stringValue = details.memory ?? "" }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+/// One card moves from tab to tab, so going down the sidebar doesn't blink.
+private final class Preview: NSView {
+    private let glass = NSGlassEffectView(), stage = NSView()
+    private(set) var contents: Contents?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    init() {
+        super.init(frame: .zero)
+        stage.wantsLayer = true
+        stage.layer?.cornerRadius = 18
+        stage.layer?.cornerCurve = .continuous
+        stage.layer?.masksToBounds = true
+        glass.style = .regular
+        glass.cornerRadius = 18
+        glass.contentView = stage
+        glass.autoresizingMask = [.width, .height]
+        addSubview(glass)
+    }
+
+    func show(_ next: Contents, frame target: NSRect, animated: Bool) {
+        let old = contents
+        contents = next
+        // Glass this small hardly blurs, so the page's own text would show behind ours.
+        glass.tintColor = next.hasPhoto ? nil : NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black.withAlphaComponent(0.7) : .white.withAlphaComponent(0.75)
+        }
+        guard animated else {
+            old?.removeFromSuperview()
+            frame = target
+            layoutSubtreeIfNeeded()
+            next.setFrameOrigin(.zero)
+            stage.addSubview(next)
+            return
+        }
+        next.setFrameOrigin(NSPoint(x: 0, y: stage.bounds.height - next.frame.height))
+        next.alphaValue = 0
+        stage.addSubview(next)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().frame = target
+            next.animator().alphaValue = 1
+            old?.animator().alphaValue = 0
+        } completionHandler: {
+            old?.removeFromSuperview()
+        }
+    }
+
+    func fade(in appears: Bool) {
+        if appears { alphaValue = 0 }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = appears ? 0.14 : 0.1
+            animator().alphaValue = appears ? 1 : 0
+        } completionHandler: { [self] in
+            if !appears { removeFromSuperview() }
         }
     }
 
     required init?(coder: NSCoder) { nil }
 }
 
-private struct Details: Equatable {
+private struct Details {
     let title, address: String?
-    let bytes: Int64
     let image: CGImage?
+    /// 0 while it's still being measured, and -1 if there's nothing to show.
+    var bytes: Int64 = -1
+
+    var memory: String? {
+        guard bytes >= 0 else { return nil }
+        return "Estimated memory   " + (bytes == 0 ? "…" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory))
+    }
+
+    /// Whether a card with these has the same things on it, except for the amount of memory.
+    func looksLike(_ other: Details) -> Bool {
+        title == other.title && address == other.address && image === other.image && (bytes < 0) == (other.bytes < 0)
+    }
 
     init(_ tab: Any) {
         func show(_ key: String) -> Bool { RTPatchOn(key) }
@@ -95,18 +143,18 @@ private struct Details: Equatable {
         } else {
             address = nil
         }
-        if url != nil, show("previewThumbnail"), let snapshot = fields.descendant("_snapshot", 0) as AnyObject?,
+        // Radian takes the picture when you leave a tab, so for one that's showing it's an old one.
+        let container = fields.descendant("_session", 0, "container") as? NSView
+        let isShowing = container?.window != nil && container?.isHiddenOrHasHiddenAncestor == false
+        if url != nil, !isShowing, show("previewThumbnail"), let snapshot = fields.descendant("_snapshot", 0) as AnyObject?,
            CFGetTypeID(snapshot) == CGImage.typeID {
             image = (snapshot as! CGImage)
         } else {
             image = nil
         }
         // A blank start page can have a prewarmed renderer, even with no website.
-        if show("previewMemory"), url != nil, fields.descendant("_state").map({ "\($0)" }) == "ready",
-           let container = fields.descendant("_session", 0, "container") as? NSView {
+        if show("previewMemory"), url != nil, fields.descendant("_state").map({ "\($0)" }) == "ready", let container {
             bytes = RTPreviewMemory(container)
-        } else {
-            bytes = 0
         }
     }
 }
@@ -114,12 +162,13 @@ private struct Details: Equatable {
 @objc(RTTabPreviews) final class TabPreviews: NSResponder {
     private static let owner = TabPreviews()
     private static let rows = NSMapTable<NSTrackingArea, NSView>.weakToWeakObjects()
-    private var lastExit: TimeInterval = 0
     private weak var row: NSView?
     private var area: NSTrackingArea?
     private var preview: Preview?
     private var details: Details?
     private var timer: Timer?
+    private var rest: Timer?
+    private var waited = 0
     private var monitor: Any?
 
     private static func area(in row: NSView) -> NSTrackingArea? {
@@ -143,37 +192,52 @@ private struct Details: Equatable {
         }
     }
 
-    @objc static func dismiss() { owner.close() }
+    @objc static func dismiss() {
+        owner.close()
+        owner.rest?.fire()
+    }
 
     @objc private func close() {
+        stopWatching()
+        preview?.fade(in: false)
+        preview = nil
+        details = nil
+        area = nil
+        row = nil
+        // Measuring takes a moment to start, so keep it going for the next tab.
+        rest?.invalidate()
+        rest = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { _ in RTEndPreviewMemory() }
+    }
+
+    private func stopWatching() {
         timer?.invalidate()
         timer = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         NotificationCenter.default.removeObserver(self)
-        preview?.removeFromSuperview()
-        preview = nil
-        details = nil
-        area = nil
-        row = nil
-        RTEndPreviewMemory()
+    }
+
+    private func wait(_ seconds: TimeInterval, then action: @escaping (TabPreviews) -> Void) {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self.map(action) }
     }
 
     override func mouseExited(with event: NSEvent) {
-        if event.trackingArea === area {
-            if preview != nil { lastExit = event.timestamp }
-            close()
-        }
+        guard event.trackingArea === area else { return }
+        // The card stays for a moment, in case the pointer is on its way to the next tab.
+        if preview == nil { close() } else { wait(0.12) { $0.close() } }
     }
 
     override func mouseEntered(with event: NSEvent) {
-        let switching = preview != nil || event.timestamp - lastExit < 0.12
-        close()
         guard NSEvent.pressedMouseButtons == 0, let area = event.trackingArea,
               let row = Self.rows.object(forKey: area),
-              let window = row.window, window.isKeyWindow, row.bounds.contains(row.convert(event.locationInWindow, from: nil)) else { return }
+              let window = row.window, window.isKeyWindow, row.bounds.contains(row.convert(event.locationInWindow, from: nil)) else { return close() }
+        if preview?.window !== window { close() }
+        stopWatching()
+        rest?.invalidate()
         self.area = area
         self.row = row
+        waited = 0
         let center = NotificationCenter.default
         for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification, NSWindow.didResizeNotification] {
             center.addObserver(self, selector: #selector(close), name: name, object: window)
@@ -183,42 +247,41 @@ private struct Details: Equatable {
             self?.close()
             return event
         }
-        timer = Timer.scheduledTimer(withTimeInterval: switching ? 0.06 : 0.32, repeats: false) { [weak self] _ in
-            self?.refresh()
-        }
+        if let tab = Self.tab(of: row) { _ = Details(tab) }  // starts measuring
+        wait(preview == nil ? 0.32 : 0.06) { $0.refresh() }
     }
+
+    private static func tab(of row: NSView) -> Any? { Mirror(reflecting: row).descendant("tab", 0) }
 
     private func refresh() {
         guard let row, !row.isHiddenOrHasHiddenAncestor, !row.visibleRect.isEmpty,
-              let root = row.window?.contentView, let tab = Mirror(reflecting: row).descendant("tab", 0) else { return close() }
-        let next = Details(tab)
-        if next != details {
-            let first = preview == nil
-            preview?.removeFromSuperview()
-            preview = nil
-            details = next
+              let root = row.window?.contentView, let tab = Self.tab(of: row) else { return close() }
+        var next = Details(tab)
+        waited = next.bytes == 0 ? waited + 1 : 0
+        if waited > 6 { next.bytes = -1 }  // it isn't coming
+        if let details, details.looksLike(next) {
+            preview?.contents?.update(next)
+        } else {
             let anchor = root.convert(row.bounds, from: row)
             let right = anchor.midX < root.bounds.midX
             let space = right ? root.bounds.maxX - anchor.maxX : anchor.minX - root.bounds.minX
-            guard space >= 166 else { return close() }
-            if let card = Preview(next, width: min(space - 26, 272)) {
-                let x = right ? anchor.maxX + 14 : anchor.minX - 14 - card.frame.width
-                let y = max(12, min(root.bounds.height - card.frame.height - 12, anchor.midY - card.frame.height / 2))
-                card.setFrameOrigin(NSPoint(x: x, y: round(y)))
-                preview = card
+            guard space >= 166, let contents = Contents(next, width: min(space - 26, 272)) else { return close() }
+            let size = contents.frame.size
+            let x = right ? anchor.maxX + 14 : anchor.minX - 14 - size.width
+            let y = max(12, min(root.bounds.height - size.height - 12, anchor.midY - size.height / 2))
+            let frame = NSRect(origin: NSPoint(x: x, y: round(y)), size: size)
+            let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if let preview {
+                preview.show(contents, frame: frame, animated: !still)
+            } else {
+                let card = Preview()
+                card.show(contents, frame: frame, animated: false)
                 root.addSubview(card, positioned: .above, relativeTo: nil)
-                if first && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                    card.alphaValue = 0
-                    NSAnimationContext.runAnimationGroup { context in
-                        context.duration = 0.14
-                        card.animator().alphaValue = 1
-                    }
-                }
+                card.fade(in: true)
+                preview = card
             }
         }
-        let waiting = next.bytes == 0 && RTPatchOn("previewMemory") && next.address != nil
-        timer = Timer.scheduledTimer(withTimeInterval: waiting ? 0.5 : 1.5, repeats: false) { [weak self] _ in
-            self?.refresh()
-        }
+        details = next
+        wait(next.bytes == 0 ? 0.25 : 1.5) { $0.refresh() }
     }
 }

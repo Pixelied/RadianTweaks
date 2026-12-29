@@ -258,8 +258,6 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
     ])
 
     private static let previewPath = path + ["tabPreviews"]
-    private static let swipePath = path + ["liquidSwipe"]
-    private static let glassOptions = ["previewGlass", "previewClear", "swipeGlass", "swipeClear"]
     private static let previewOptions = ["previewThumbnail", "previewTitle", "previewURL", "previewMemory"]
     private static var patches: [OpaquePointer] {
         UnsafeBufferPointer(start: RTPatches, count: RTPatchCount).compactMap { $0 }
@@ -271,33 +269,20 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
             control: RTPatchUnavailable(patch) ? .value("Needs an update") : .toggle(isOn: RTSavedOn(patch)) { RTSavePatch(patch, $0) })
     }
 
-    private static func options(for preview: Bool) -> [Card] {
-        let prefix = preview ? "preview" : "swipe"
+    private static var previewDetails: Card {
         let running = RTSafeMode == .off && !RTPaused()
-        func rows(_ keys: [String]) -> [Row] {
-            patches.filter { keys.contains(RTPatchKey($0)) }.map { setting($0, running) }
-        }
-        var appearance = rows([prefix + "Glass", prefix + "Clear"])
-        if appearance.count == 2 { appearance[1].isEnabled = appearance[1].isEnabled && RTPatchOn(prefix + "Glass") }
-        let glass = Card(id: prefix + "Appearance", header: "Appearance", rows: appearance,
-                         footer: "Clear Glass shows more of the background. Turn it off for regular Liquid Glass.")
-        if preview {
-            return [glass, Card(id: "details", header: "Show in Preview", rows: rows(previewOptions),
-                                footer: "Thumbnails and memory estimates appear only when available. Hovering keeps sleeping tabs asleep.")]
-        }
-        return [glass]
+        let rows = patches.filter { previewOptions.contains(RTPatchKey($0)) }.map { setting($0, running) }
+        return Card(id: "details", header: "Show in Preview", rows: rows,
+                    footer: "Thumbnails and memory estimates appear only when available. Hovering keeps sleeping tabs asleep.")
     }
 
     static func optionsPage(_ destination: [String], like template: Value) -> Value? {
-        guard destination == previewPath || destination == swipePath else { return nil }
-        let preview = destination == previewPath
-        let key = preview ? "tabHoverPreviews" : "liquidSwipeNavigation"
-        guard let patch = patches.first(where: { RTPatchKey($0) == key }) else { return nil }
+        guard destination == previewPath, let patch = patches.first(where: { RTPatchKey($0) == "tabHoverPreviews" }) else { return nil }
         var row = setting(patch, RTSafeMode == .off && !RTPaused())
         row.icon = nil
         row.info = nil
         return page(like: template, path: destination, title: row.title, icon: Icons.icon(of: patch),
-                    cards: [Card(id: key, rows: [row])] + options(for: preview))
+                    cards: [Card(id: "tabHoverPreviews", rows: [row]), previewDetails])
     }
 
     private static var tweaks: [Card] {
@@ -309,10 +294,10 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
         for patch in patches {
             let section = RTPatchSection(patch)!
             var row = setting(patch, running)
-            if Search.isSupported && (previewOptions.contains(row.id) || glassOptions.contains(row.id)) { continue }
-            if ["tabHoverPreviews", "liquidSwipeNavigation"].contains(row.id), Search.isSupported, !RTPatchUnavailable(patch) {
+            if Search.isSupported && previewOptions.contains(row.id) { continue }
+            if row.id == "tabHoverPreviews", Search.isSupported, !RTPatchUnavailable(patch) {
                 row.info = nil
-                row.control = .link(row.id == "tabHoverPreviews" ? previewPath : swipePath, detail: RTSavedOn(patch) ? "On" : "Off")
+                row.control = .link(previewPath, detail: RTSavedOn(patch) ? "On" : "Off")
             }
             if cards.last?.header == section { cards[cards.count - 1].rows.append(row) } else { cards.append(Card(id: section, header: section, rows: [row])) }
         }
