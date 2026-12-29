@@ -22,6 +22,12 @@ macOS can stop you at two points:
 
 To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks page.
 
+## Icon Picker
+
+Turn on **Icon Picker** in **Settings > Tweaks**. Right-click a tab and choose **Change Icon…**, or Option-click a tab or folder in the sidebar. Search for an icon or browse by category, then click one to use it.
+
+Click the color circle to pick a color. The star saves or removes a favorite. You can keep up to five. **Apply** saves the color, and **Restore** brings back the original icon. Choices stay on this Mac.
+
 ## Passkeys
 
 Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. With **Passkeys** on, a small Safari window asks for them instead, with your passkeys from Apple Passwords. If Safari wasn't open, it closes again afterwards.
@@ -106,3 +112,5 @@ The add-on runs inside your browser with everything Radian is allowed to do, lik
 ## License
 
 [MIT](LICENSE). The `radian` command is a changed copy of Ardia's, under the [Apache License 2.0](radian-cli/LICENSE). [Its readme](radian-cli/README.md) lists the changes and the other software in it.
+
+The [Dooicons](https://dooicons.vercel.app/) Stroke icons are included under the [MIT license](src/dylib/Patches/IconPicker/LICENSE.txt).
