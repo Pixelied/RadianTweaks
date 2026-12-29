@@ -289,3 +289,12 @@ final class Value {
     /// Part of a tuple.
     subscript(index: Int) -> Value? { Layout.element(index, ofTuple: type).map { Value($0.type, at: memory + $0.offset, in: self) } }
 }
+
+extension Value {
+    /// Put an edited copy of a case's payload back without assuming its layout.
+    func replace(_ name: String, with payload: Value) {
+        guard Layout.enumCase(name, of: type)?.type == payload.type else { return }
+        func replace<T>(_: T.Type) { set(case: name, payload.memory.assumingMemoryBound(to: T.self).pointee) }
+        _openExistential(payload.type, do: replace)
+    }
+}

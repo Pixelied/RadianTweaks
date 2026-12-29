@@ -335,7 +335,7 @@ RT_PATCH(ScreenTime) {
     .detail = @"Counts time on websites, and covers ones you limit or block. Private windows aren’t counted.",
     .section = @"Websites",
     .color = RTColorGreen,
-    .glyph = @"<path opacity='0.6' d='M15.5 8V12C15.5 17 22 18.5 22 22C22 25.5 15.5 27 15.5 32V36M28.5 8V12C28.5 17 22 18.5 22 22C22 25.5 28.5 27 28.5 32V36'/><path d='M12 8H32M12 36H32'/>",
+    .glyph = @"<path d='M12.5 8.5H31.5M12.5 35.5H31.5M15.5 8.5V12C15.5 17 21 18.5 21 22C21 25.5 15.5 27 15.5 32V35.5M28.5 8.5V12C28.5 17 23 18.5 23 22C23 25.5 28.5 27 28.5 32V35.5'/>",
     .classes = RTClasses(RTRadianSession, RTRadianEngineProfile, RTRadianBridgeProfile),
     .available = Available,
     .install = Install,

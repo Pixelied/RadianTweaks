@@ -13,12 +13,13 @@ DYLIB := $(shell find src/dylib -name '*.m' ! -name Inspect.m ! -name Background
 OBJS := $(DYLIB:src/dylib/%.m=build/obj/%.o) build/swift.o
 # Scripts for web pages go into the binaries as they are.
 PAGE := src/dylib/Patches/Passkeys/page.js
+FACES := $(wildcard src/dylib/Settings/Contributors/*.jpg)
 embed = -Xlinker -sectcreate -Xlinker __TEXT -Xlinker $1 -Xlinker $2
-LINK := swiftc -target $(TARGET) -emit-library $(FRAMEWORKS) -Xlinker -install_name -Xlinker @rpath/RadianTweaks.dylib $(call embed,__passkeys_js,$(PAGE))
+LINK := swiftc -target $(TARGET) -emit-library $(FRAMEWORKS) -Xlinker -install_name -Xlinker @rpath/RadianTweaks.dylib $(call embed,__passkeys_js,$(PAGE)) $(foreach face,$(FACES),$(call embed,__by_$(basename $(notdir $(face))),$(face)))
 
 all: build/radian build/radianpatch build/safari-passkey build/RadianTweaks.dylib build/patches.json
 
-build/RadianTweaks.dylib: $(OBJS) $(PAGE)
+build/RadianTweaks.dylib: $(OBJS) $(PAGE) $(FACES)
 	$(LINK) -o $@ $(OBJS)
 
 # Also writes the header the Objective-C files use to reach the Swift ones.
@@ -54,7 +55,7 @@ $(BUN):
 	scripts/get-bun
 
 # Everything that runs without Radian.
-check: check-ask-page check-patches check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian
+check: check-ask-page check-patches check-liquid-swipe check-search-shortcuts check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian
 
 check-ask-page: build/find-bar-test build/page-answer-test
 	@build/find-bar-test
@@ -71,6 +72,20 @@ build/find-bar-test: tests/find-bar.swift tests/find-page.m src/dylib/StdPatch/T
 
 check-patches: build/patches.json
 	@scripts/check-patches
+
+check-liquid-swipe: build/liquid-swipe
+	@$<
+
+build/liquid-swipe: tests/liquid-swipe.swift src/dylib/Patches/LiquidSwipeNavigation/Drop.swift
+	@mkdir -p build
+	swiftc -target $(TARGET) -parse-as-library -o $@ $^
+
+check-search-shortcuts: build/search-shortcuts
+	@$<
+
+build/search-shortcuts: tests/search-shortcuts.swift src/dylib/Patches/SearchAliases/Shortcuts.swift
+	@mkdir -p build
+	swiftc -target $(TARGET) -parse-as-library -o $@ $^
 
 check-cli:
 	@cargo test --quiet --manifest-path cli/Cargo.toml
@@ -92,7 +107,7 @@ test: all build/Inspect.dylib
 	tests/update.sh
 
 # The add-on with those three, for tests.
-build/Inspect.dylib: $(OBJS) build/obj/DevTools/Inspect.o build/obj/DevTools/Background.o build/obj/DevTools/Preferences.o $(PAGE)
+build/Inspect.dylib: $(OBJS) build/obj/DevTools/Inspect.o build/obj/DevTools/Background.o build/obj/DevTools/Preferences.o $(PAGE) $(FACES)
 	$(LINK) -o $@ $(filter %.o,$^)
 
 # make patch NAME=HideFooButton
@@ -102,4 +117,4 @@ patch:
 clean:
 	rm -rf build cli/target
 
-.PHONY: all test patch check check-ask-page check-patches check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian clean
+.PHONY: all test patch check check-ask-page check-patches check-liquid-swipe check-search-shortcuts check-cli check-safe-mode check-install check-setup check-releases check-check-radian check-update-radian clean

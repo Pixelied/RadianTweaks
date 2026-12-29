@@ -22,9 +22,27 @@ macOS can stop you at two points:
 
 To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks page.
 
+## Liquid Swipe Navigation
+
+Turn on **Liquid Swipe Navigation** in **Tweaks → Tabs & Gestures**. Swipe back or forward and the arrow stretches out from the edge of the page. Release when it comes free to navigate, or slide back to cancel. Radian controls the threshold and trackpad feedback. With Reduce Motion on, Radian keeps its usual indicator.
+
+## Tab Hover Previews
+
+Turn on **Tab Hover Previews** in **Tweaks → Tabs & Gestures**. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot, so tabs that are on screen don’t have one. Hovering keeps sleeping tabs asleep. With **Window Bezel** enabled, the thumbnail has a small inset. Otherwise it reaches the top and sides of the preview.
+
+**Estimated memory** shows the main renderer’s footprint from CEF’s task manager. It can include shared work or leave out other processes. Missing details are omitted. If none of the selected details are available, the preview stays hidden.
+
+## Smart Search Shortcuts
+
+Turn on **Smart Search Shortcuts** in **Tweaks → Search**. For a site named **YouTube**, try `y`, `yo` or `yt`, then press **Tab** and type your query. The editor shows which shortcuts are available. Radian’s Tab activation must be on. A space after a suggested shortcut keeps ordinary typing intact.
+
+Suggestions use the first one or two characters and the initials. They are computed locally from configured sites. Radian’s own matches come first, followed by saved shortcuts. If two sites suggest the same word, neither claims it.
+
+To choose your own words, open **Search → Website Search** with a browser window open. Add or edit a site and separate shortcuts with commas, like `youtube, video, yt`. Edit the list to change or remove a word. Radian keeps the first shortcut. The others are stored locally by site ID, ignore case and follow Radian’s Tab and Space preferences while the tweak is on.
+
 ## Ask This Page
 
-Turn on **Settings → Tweaks → Ask This Page**. Press **⌘F** and type a question. When Find finishes with no matches, **Ask** replaces the “No matches” badge and arrows to give you more typing room. You can keep typing without searching the page again. Change or delete the original unmatched text to resume Find. Click Ask or press Return to ask Apple Intelligence on your Mac. If there are matches, Return still steps through them.
+Turn on **Ask This Page** in **Tweaks → Search**. Press **⌘F** and type a question. When Find finishes with no matches, **Ask** replaces the “No matches” badge and arrows to give you more typing room. You can keep typing without searching the page again. Change or delete the original unmatched text to resume Find. Click Ask or press Return to ask Apple Intelligence on your Mac. If there are matches, Return still steps through them.
 
 A vertical bar marks the exact quote from the page. **Show on Page** jumps to that passage. A short answer appears below it. Edit the question to start over or press Escape to close Find. The tweak reads the page only when you ask. It can read the page title, selected text, the current heading, rendered text, image descriptions and visible same-origin frames, up to two million characters. It doesn’t analyze image pixels. For long pages it selects passages that fit the model’s context window, so it can miss details. Check the source before relying on an answer.
 
