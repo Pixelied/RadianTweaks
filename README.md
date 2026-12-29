@@ -28,15 +28,17 @@ Turn on **Liquid Swipe Navigation** in **Tweaks → Sidebar**. Swipe back or for
 
 ## Tab Hover Previews
 
-In **Tweaks → Sidebar**, open **Tab Hover Previews** and turn it on. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot, so tabs that are on screen don’t have one. Hovering keeps sleeping tabs asleep.
+In **Tweaks → Sidebar**, open **Tab Hover Previews** and turn it on. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot, so tabs that are on screen don’t have one. Hovering keeps sleeping tabs asleep. With **Window Bezel** enabled, the thumbnail has a small inset. Otherwise it reaches the top and sides of the preview.
 
 **Estimated memory** shows the main renderer’s footprint from CEF’s task manager. It can include shared work or leave out other processes. Missing details are omitted. If none of the selected details are available, the preview stays hidden.
 
-## Multiple Search Shortcuts
+## Smart Search Shortcuts
 
-Turn on **Multiple Search Shortcuts** in **Tweaks → Websites**. With a browser window open, go to **Search → Website Search** and add or edit a site. Separate shortcuts with commas, like `youtube, yt, y`. Edit the list to change or remove a shortcut.
+Turn on **Smart Search Shortcuts** in **Tweaks → Websites**. For a site named **YouTube**, try `y`, `yo`, `yt` or `u`, then press **Tab** and type your query. The editor shows which shortcuts are available. Radian’s Tab activation must be on. A space after a suggested shortcut keeps ordinary typing intact.
 
-Radian keeps the first shortcut. The others are stored locally by website ID and work while the tweak is on. Matching ignores case, respects Radian’s Tab and Space preferences and gives existing shortcuts priority.
+Suggestions use the first one or two characters, initials and `u` for names starting with “you”. They are computed locally from configured sites. Radian’s own matches come first, followed by saved shortcuts. If two sites suggest the same word, neither claims it.
+
+To choose your own words, open **Search → Website Search** with a browser window open. Add or edit a site and separate shortcuts with commas, like `youtube, video, yt`. Edit the list to change or remove a word. Radian keeps the first shortcut. The others are stored locally by site ID, ignore case and follow Radian’s Tab and Space preferences while the tweak is on.
 
 ## Passkeys
 

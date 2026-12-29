@@ -68,6 +68,8 @@ private final class Bubble: NSView {
             .scaledBy(x: forward ? -scale : scale, y: scale)
         let outline = Path(drop.glass).applying(transform)
         host.rootView = Sheet(outline: outline, clear: clear)
+        // Keep the native material in the same transaction as the pane cutout.
+        host.layoutSubtreeIfNeeded()
         alphaValue = brightness
     }
 
@@ -81,6 +83,7 @@ private final class Bubble: NSView {
     private weak var indicator: NSView?
     private let cover = CALayer(), backing = CALayer()
     private weak var material: NSView?
+    private weak var frameMaterial: NSView?
     private var tints: [CALayer] = []
     private let edge = CAShapeLayer()
     private let transition = CAGradientLayer()
@@ -145,11 +148,16 @@ private final class Bubble: NSView {
         // material under the opening without replacing the browser's own mask.
         if let frameClass = RTClass(RTRadianFrame), let materialClass = RTClass(RTRadianMaterial),
            let frame = root.subviews.first(where: { $0.isKind(of: frameClass) }),
-           let material = frame.subviews.flatMap(\.subviews).first(where: { $0.isKind(of: materialClass) && !$0.isHidden }),
-           let mask = material.layer?.mask as? CAShapeLayer, mask.fillRule == .evenOdd, mask.frame == material.bounds {
-            self.material = material
-            backing.backgroundColor = NSColor.black.cgColor
-            mask.addSublayer(backing)
+           let material = frame.subviews.flatMap(\.subviews).first(where: { $0.isKind(of: materialClass) && !$0.isHidden }) {
+            self.frameMaterial = frame
+            if let mask = material.layer?.mask as? CAShapeLayer {
+                guard mask.fillRule == .evenOdd, mask.frame == material.bounds else { return nil }
+                self.material = material
+                backing.backgroundColor = NSColor.black.cgColor
+                mask.addSublayer(backing)
+            } else if material.layer?.mask != nil {
+                return nil
+            }
 
             // Radian cuts the pane out of the space's colour layers too.
             // Extend each fill under the opening within its own blending group.
@@ -210,13 +218,11 @@ private final class Bubble: NSView {
             fade.endPoint = CGPoint(x: sample.forward ? 1 - span : span, y: 0.5)
         }
         bubble.layer?.mask = transition
-        backdrop.opacity = bubble.clear ? 0.48 : 0.38
         pageMask.addSublayer(backdrop)
         bubble.alphaValue = 0
         root.addSubview(bubble, positioned: .above, relativeTo: pane)
         // AppKit can reorder the backing layers when the sidebar changes.
         bubble.layer?.zPosition = 1
-        surface.addSublayer(arrow)
 
         // Continue the pane's own stroke around the moving contour.
         let paint = border?.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first
@@ -226,6 +232,7 @@ private final class Bubble: NSView {
         edge.contentsScale = (view.window?.backingScaleFactor ?? 2) * scale
         edge.lineCap = .round
         surface.addSublayer(edge)
+        surface.addSublayer(arrow)
         surface.zPosition = 2
         host.addSublayer(surface)
         objc_setAssociatedObject(view, &Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -304,13 +311,20 @@ private final class Bubble: NSView {
         let transform = CGAffineTransform(translationX: x, y: y).scaledBy(x: sign * scale, y: scale)
         let mask = CGMutablePath()
         mask.addRect(pane.bounds)
-        mask.addPath(drop.contour, transform: transform)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let strip = surface.bounds.applying(transform)
-        if let material {
-            backing.frame = material.convert(strip, from: pane)
+        // Without bezels Radian may end its material just inside the sidebar.
+        // Never open a hole beyond that material or show its rectangular end.
+        let coverage = frameMaterial.map { $0.convert(strip, from: pane).intersection($0.bounds).width } ?? 0
+        if coverage > 0 {
+            if let material { backing.frame = material.convert(strip, from: pane) }
+            mask.addPath(drop.contour, transform: transform)
         }
+        let full = coverage >= strip.width - 1
+        let span = full ? 0.47 : max(0.01, coverage / strip.width)
+        backdrop.endPoint = CGPoint(x: swipe.forward ? 1 - span : span, y: 0.5)
+        backdrop.opacity = full ? (bubble.clear ? 0.48 : 0.38) : 1
         for tint in tints {
             if let wash = tint.superlayer { tint.frame = wash.convert(strip, from: pane.layer) }
         }

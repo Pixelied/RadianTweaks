@@ -1,5 +1,7 @@
 import AppKit
 
+private let radius: CGFloat = 18
+
 /// What's on the card, laid out from the bottom up. Missing details take no space.
 private final class Contents: NSView {
     private var memory: NSTextField?
@@ -26,9 +28,12 @@ private final class Contents: NSView {
         _ = line(details.address, font: .systemFont(ofSize: 12), opacity: 0.82)
         _ = line(details.title, font: .systemFont(ofSize: 13, weight: .semibold), opacity: 1)
         if let image = details.image {
-            let photo = NSView(frame: NSRect(x: 6, y: height > 0 ? height + 10 : 6, width: width - 12, height: round((width - 12) * 0.58)))
+            let inset: CGFloat = details.bezel ? 6 : 0
+            let photoWidth = width - inset * 2
+            let photo = NSView(frame: NSRect(x: inset, y: height > 0 ? height + 10 : inset,
+                                             width: photoWidth, height: round(photoWidth * 0.58)))
             photo.wantsLayer = true
-            photo.layer?.cornerRadius = 12
+            photo.layer?.cornerRadius = radius - inset
             photo.layer?.cornerCurve = .continuous
             photo.layer?.masksToBounds = true
             photo.layer?.contents = image
@@ -37,7 +42,7 @@ private final class Contents: NSView {
             photo.layer?.contentsRect = CGRect(x: 0, y: max(0, 1 - crop), width: 1, height: min(1, crop))
             photo.layer?.contentsGravity = .resizeAspectFill
             addSubview(photo)
-            height = photo.frame.maxY + 6
+            height = photo.frame.maxY + inset
         } else if height > 0 {
             height += 12
         }
@@ -61,11 +66,11 @@ private final class Preview: NSView {
     init() {
         super.init(frame: .zero)
         stage.wantsLayer = true
-        stage.layer?.cornerRadius = 18
+        stage.layer?.cornerRadius = radius
         stage.layer?.cornerCurve = .continuous
         stage.layer?.masksToBounds = true
         glass.style = .regular
-        glass.cornerRadius = 18
+        glass.cornerRadius = radius
         glass.contentView = stage
         glass.autoresizingMask = [.width, .height]
         addSubview(glass)
@@ -116,6 +121,7 @@ private final class Preview: NSView {
 private struct Details {
     let title, address: String?
     let image: CGImage?
+    let bezel: Bool
     /// 0 while it's still being measured, and -1 if there's nothing to show.
     var bytes: Int64 = -1
 
@@ -126,10 +132,12 @@ private struct Details {
 
     /// Whether a card with these has the same things on it, except for the amount of memory.
     func looksLike(_ other: Details) -> Bool {
-        title == other.title && address == other.address && image === other.image && (bytes < 0) == (other.bytes < 0)
+        title == other.title && address == other.address && image === other.image && bezel == other.bezel && (bytes < 0) == (other.bytes < 0)
     }
 
-    init(_ tab: Any) {
+    init(_ tab: Any, in root: NSView) {
+        // Each browser window has its own effective shell preferences.
+        bezel = Mirror(reflecting: root).descendant("settings", "windowBezel") as? Bool ?? false
         func show(_ key: String) -> Bool { RTPatchOn(key) }
         let fields = Mirror(reflecting: tab)
         let nav = fields.descendant("_navigation").map(Mirror.init(reflecting:))
@@ -247,7 +255,7 @@ private struct Details {
             self?.close()
             return event
         }
-        if let tab = Self.tab(of: row) { _ = Details(tab) }  // starts measuring
+        if let tab = Self.tab(of: row), let root = window.contentView { _ = Details(tab, in: root) }  // starts measuring
         wait(preview == nil ? 0.32 : 0.06) { $0.refresh() }
     }
 
@@ -256,7 +264,7 @@ private struct Details {
     private func refresh() {
         guard let row, !row.isHiddenOrHasHiddenAncestor, !row.visibleRect.isEmpty,
               let root = row.window?.contentView, let tab = Self.tab(of: row) else { return close() }
-        var next = Details(tab)
+        var next = Details(tab, in: root)
         waited = next.bytes == 0 ? waited + 1 : 0
         if waited > 6 { next.bytes = -1 }  // it isn't coming
         if let details, details.looksLike(next) {

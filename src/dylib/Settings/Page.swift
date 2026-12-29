@@ -273,7 +273,7 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
         let running = RTSafeMode == .off && !RTPaused()
         let rows = patches.filter { previewOptions.contains(RTPatchKey($0)) }.map { setting($0, running) }
         return Card(id: "details", header: "Show in Preview", rows: rows,
-                    footer: "Thumbnails and memory estimates appear only when available. Hovering keeps sleeping tabs asleep.")
+                    footer: "Window Bezel adds a margin around the thumbnail. Sleeping tabs stay asleep and unavailable details are hidden.")
     }
 
     static func optionsPage(_ destination: [String], like template: Value) -> Value? {
