@@ -32,3 +32,15 @@
 #define RTRadianBridgeProfile "CEFBridgeProfile"
 // Its name for a value its views read.
 #define RTRadianInstallUpdate "availableBrowserUpdate"
+// History navigation draws its indicator over the current pane.
+#define RTRadianHistorySwipe "ShellHistorySwipeIndicator"
+#define RTRadianNotices "ShellTransientNoticesView"
+#define RTRadianPane "ShellPaneView"
+#define RTRadianPaneBorder "ContentPaneBorder.BorderView"
+#define RTRadianFrame "ShellMaterialView"
+#define RTRadianMaterial "NativeMaterial.MaterialView"
+
+// Website search and its settings editor.
+#define RTRadianSettingsTextField "SettingsTextField"
+#define RTRadianFieldCoordinator "TrackedTextField.Coordinator"
+#define RTRadianSearchSettings "SearchSettings"

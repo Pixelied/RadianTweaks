@@ -93,6 +93,7 @@ import AppKit
         let tabs = sidebarPages(sidebar)
 
         func page(_ pages: [[String]]) -> Value? {
+            if let last = pages.last, let details = Page.optionsPage(last, like: template) { return details }
             if pages.last == Page.path { return Page.page(like: template) }
             Page.open(pages, in: controller)
             again()

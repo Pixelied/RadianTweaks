@@ -12,7 +12,7 @@ struct Row {
         case button(String, action: () -> Void)
         case callToAction(orButton: String, action: () -> Void)
         case value(String)
-        case link([String])
+        case link([String], detail: String? = nil)
         case credit(String, image: String, url: String)
         case none
     }
@@ -147,6 +147,8 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
         let canRepeat = resultType == unsafeBitCast(Void.self as Any.Type, to: UnsafeRawPointer.self)  // nothing to clean up in between
         if canRepeat { Search.show(open, in: shown, sidebar: all, of: controller, again: again) }
 
+        AliasEditor.update(shown, in: controller)
+
         let list = all.elements
         guard let items = list.last?["items"], let template = items.elements.last else { return }
         let item = Value(copying: template), id = item["page"]!
@@ -157,8 +159,13 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
         all.set(elements: list)
 
         guard open.first == path, let first = shown.elements.first, let page = page(like: first) else { return }
-        shown.set(elements: [page])
-        stack(of: controller).set(elements: [id])
+        if let destination = open.last, let details = optionsPage(destination, like: first) {
+            shown.set(elements: [page, details])
+            stack(of: controller).set(elements: [id, details["id"]!])
+        } else {
+            shown.set(elements: [page])
+            stack(of: controller).set(elements: [id])
+        }
     }
 
     /// The Tweaks page.
@@ -219,7 +226,7 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
             if hasCallToAction { control.set(case: "callToAction", CallToActionValue(destructive: true, action: action)) }
             else { control.set(case: "button", ButtonValue(title: title, destructive: true, action: action)) }
         case .value(let text): control.set(case: "value", text)
-        case .link(let page): control.set(case: "link", LinkValue(page: page))
+        case .link(let page, let detail): control.set(case: "link", LinkValue(page: page, detail: detail))
         case .credit(let text, let image, let url):
             value["icon"]!.set(case: "portrait", PortraitValue(image: Icons.portrait(image), name: row.title, isPerson: false))
             control.set(case: "credit", CreditValue(description: text) { NSApp.delegate?.application?(NSApp, open: [URL(string: url)!]) })
@@ -250,16 +257,48 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
         Row(id: "diaTweaks", title: creditTitle, control: .credit("JaceThings’ tweaks for Dia inspired these.", image: "Onboarding/Dia", url: "https://github.com/JaceThings/DiaTweaks")),
     ])
 
+    private static let previewPath = path + ["tabPreviews"]
+    private static let previewOptions = ["previewThumbnail", "previewTitle", "previewURL", "previewMemory"]
+    private static var patches: [OpaquePointer] {
+        UnsafeBufferPointer(start: RTPatches, count: RTPatchCount).compactMap { $0 }
+    }
+
+    private static func setting(_ patch: OpaquePointer, _ running: Bool) -> Row {
+        Row(id: RTPatchKey(patch), title: RTPatchTitle(patch), info: RTPatchDetail(patch),
+            isEnabled: running && RTSwitchWorks(patch), icon: Icons.icon(of: patch),
+            control: RTPatchUnavailable(patch) ? .value("Needs an update") : .toggle(isOn: RTSavedOn(patch)) { RTSavePatch(patch, $0) })
+    }
+
+    private static var previewDetails: Card {
+        let running = RTSafeMode == .off && !RTPaused()
+        let rows = patches.filter { previewOptions.contains(RTPatchKey($0)) }.map { setting($0, running) }
+        return Card(id: "details", header: "Show in Preview", rows: rows,
+                    footer: "Window Bezel adds a margin around the thumbnail. Sleeping tabs stay asleep and unavailable details are hidden.")
+    }
+
+    static func optionsPage(_ destination: [String], like template: Value) -> Value? {
+        guard destination == previewPath, let patch = patches.first(where: { RTPatchKey($0) == "tabHoverPreviews" }) else { return nil }
+        var row = setting(patch, RTSafeMode == .off && !RTPaused())
+        row.icon = nil
+        row.info = nil
+        return page(like: template, path: destination, title: row.title, icon: Icons.icon(of: patch),
+                    cards: [Card(id: "tabHoverPreviews", rows: [row]), previewDetails])
+    }
+
     private static var tweaks: [Card] {
         let safe = RTSafeMode != .off, running = !safe && !RTPaused()
         var cards = [safe
             ? Card(id: "safe", rows: [Row(id: "safe", title: "Safe Mode", control: .button("Turn Off") { RTLeaveSafeMode() })],
                    footer: "Tweaks are off because Radian crashed twice.")
             : Card(id: "main", rows: [Row(id: "main", title: "Enable Tweaks", control: .toggle(isOn: !RTPaused()) { RTSetPaused(!$0) })])]
-        for patch in UnsafeBufferPointer(start: RTPatches, count: RTPatchCount).compactMap({ $0 }) {
+        for patch in patches {
             let section = RTPatchSection(patch)!
-            let row = Row(id: RTPatchKey(patch), title: RTPatchTitle(patch), info: RTPatchDetail(patch), isEnabled: running && RTSwitchWorks(patch), icon: Icons.icon(of: patch),
-                          control: RTPatchUnavailable(patch) ? .value("Needs an update") : .toggle(isOn: RTSavedOn(patch)) { RTSavePatch(patch, $0) })
+            var row = setting(patch, running)
+            if Search.isSupported && previewOptions.contains(row.id) { continue }
+            if row.id == "tabHoverPreviews", Search.isSupported, !RTPatchUnavailable(patch) {
+                row.info = nil
+                row.control = .link(previewPath, detail: RTSavedOn(patch) ? "On" : "Off")
+            }
             if cards.last?.header == section { cards[cards.count - 1].rows.append(row) } else { cards.append(Card(id: section, header: section, rows: [row])) }
         }
         guard !RTRadianUpdatesItself() else {
