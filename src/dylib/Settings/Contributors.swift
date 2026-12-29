@@ -10,6 +10,7 @@ struct Contributor {
     static let all = [
         Contributor(name: "Meenhal", picture: "meenhal", work: "Space swipes, saved tabs bar and Tweaks page."),
         Contributor(name: "Pixelied", picture: "pixelied", work: "Tab previews, liquid swipes and search shortcuts."),
+        Contributor(name: "thepeacemonk", picture: "peacemonk", work: "Icon Picker and Tint Pinned Tabs."),
     ]
 
     /// The Makefile puts the pictures into the add-on, so showing them doesn't need the internet.
