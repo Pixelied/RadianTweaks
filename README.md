@@ -22,6 +22,12 @@ macOS can stop you at two points:
 
 To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks page.
 
+## Ask This Page
+
+Turn on **Settings → Tweaks → Ask This Page**. Press **⌘F** and type a question. When Find finishes with no matches, **Ask** replaces the “No matches” badge and arrows to give you more typing room. You can keep typing without searching the page again. Change or delete the original unmatched text to resume Find. Click Ask or press Return to ask Apple Intelligence on your Mac. If there are matches, Return still steps through them.
+
+A vertical bar marks the exact quote from the page. **Show on Page** jumps to that passage. A short answer appears below it. Edit the question to start over or press Escape to close Find. The tweak reads the page only when you ask. It can read the page title, selected text, the current heading, rendered text, image descriptions and visible same-origin frames, up to two million characters. It doesn’t analyze image pixels. For long pages it selects passages that fit the model’s context window, so it can miss details. Check the source before relying on an answer.
+
 ## Passkeys
 
 Apple only lets browsers it has approved use passkeys, and Radian isn't one yet. With **Passkeys** on, a small Safari window asks for them instead, with your passkeys from Apple Passwords. If Safari wasn't open, it closes again afterwards.

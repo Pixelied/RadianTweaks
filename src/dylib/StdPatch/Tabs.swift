@@ -1,7 +1,7 @@
 // Radian's own list of windows and tabs, read by property name. Everything here is nil or empty if a name changes.
 import AppKit
 
-private func child(_ object: Any?, _ name: String) -> Any? {
+func child(_ object: Any?, _ name: String) -> Any? {
     guard let object else { return nil }
     var mirror: Mirror? = Mirror(reflecting: object)
     while let current = mirror {

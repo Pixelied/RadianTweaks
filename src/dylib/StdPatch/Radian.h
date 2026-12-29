@@ -32,3 +32,6 @@
 #define RTRadianBridgeProfile "CEFBridgeProfile"
 // Its name for a value its views read.
 #define RTRadianInstallUpdate "availableBrowserUpdate"
+// Find bar and its engine session.
+#define RTRadianFindBar "ShellFindBarView"
+#define RTRadianFindBridge "CEFBridgeSession"
