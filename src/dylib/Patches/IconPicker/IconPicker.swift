@@ -1263,9 +1263,8 @@ private final class LoadingBarStyle {
 
   // A layout pass can touch dozens of rows. Reconcile each affected list once.
   @objc static func invalidateList(_ list: NSView) {
-    guard monitor != nil,
-      tileTintEnabled || !choices.isEmpty || !decorated.isEmpty || !tintedFolders.isEmpty
-        || !tintedTiles.isEmpty || !tintedBars.isEmpty
+    guard monitor != nil || tileTintEnabled || !decorated.isEmpty || !tintedFolders.isEmpty
+      || !tintedTiles.isEmpty || !tintedBars.isEmpty
     else {
       return
     }
@@ -1276,7 +1275,9 @@ private final class LoadingBarStyle {
       scheduled = false
       let lists = pending.allObjects
       pending.removeAllObjects()
-      guard monitor != nil else { return }
+      guard monitor != nil || tileTintEnabled || !decorated.isEmpty || !tintedFolders.isEmpty
+        || !tintedTiles.isEmpty || !tintedBars.isEmpty
+      else { return }
       refresh(lists)
     }
   }
@@ -1316,13 +1317,13 @@ private final class LoadingBarStyle {
     return barKey
   }
   @objc(syncRow:inList:) static func syncRow(_ row: NSView, in list: NSView) {
-    guard monitor != nil, tileTintEnabled, !syncingRow, row.window != nil else { return }
+    guard tileTintEnabled, !syncingRow, row.window != nil else { return }
     syncingRow = true
     defer { syncingRow = false }
     let key = ObjectIdentifier(row)
     guard let id = tileID(for: row, in: list) else { return }
     let dark = row.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let stored = choices[id].flatMap { $0.count == 2 ? $0 : nil }
+    let stored = monitor != nil ? choices[id].flatMap { $0.count == 2 ? $0 : nil } : nil
     let (layers, _) = faviconLayers(in: row)
     let color = stored.map { Art.color($0[1]) }
       ?? (activeFavicon(from: layers)?.1 ?? fallbackFaviconImage(in: row)).flatMap {
@@ -1389,12 +1390,10 @@ private final class LoadingBarStyle {
     decorated.removeAll()
     tintedFolders.values.forEach { $0.remove() }
     tintedFolders.removeAll()
-    tintedTiles.values.forEach { $0.remove() }
-    tintedTiles.removeAll()
-    tintedBars.values.forEach { $0.remove() }
-    tintedBars.removeAll()
-    tileCache.removeAllObjects()
-    guard active else { return }
+    if !active {
+      if tileTintEnabled { refreshLists?() }
+      return
+    }
     menuObserver = NotificationCenter.default.addObserver(
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
     ) { note in
@@ -1538,9 +1537,10 @@ private final class LoadingBarStyle {
     var seenTiles = Set<ObjectIdentifier>()
     var seenBars = Set<ObjectIdentifier>()
     let changed = Set(lists.map(ObjectIdentifier.init))
+    let pickerOn = monitor != nil
     for view in lists where view.window != nil {
       for (row, id, folder, tile) in items(view) {
-        let stored = choices[id].flatMap { $0.count == 2 ? $0 : nil }
+        let stored = pickerOn ? choices[id].flatMap { $0.count == 2 ? $0 : nil } : nil
         if folder {
           guard let stored, let layer = child(row, "iconLayer") as? CALayer else { continue }
           let open = child(row, "expanded") as? Bool ?? false
