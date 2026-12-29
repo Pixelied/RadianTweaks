@@ -959,7 +959,13 @@ private final class Decoration {
   private static var choices = prefs.dictionary(forKey: "dooItems") as? [String: [String]] ?? [:]
   private static var tintedFolders = [ObjectIdentifier: FolderTint]()
   private static var decorated = [ObjectIdentifier: Decoration]()
+  /// The color of the icon someone picked for a tab, for Tint Pinned Tabs.
+  static func pickedColor(_ id: String) -> NSColor? {
+    guard monitor != nil, let value = choices[id], value.count == 2 else { return nil }
+    return Art.color(value[1])
+  }
   @objc static func setActive(_ active: Bool) {
+    defer { for list in RTViews(RTRadianTabList) { PinnedTint.update(list) } }
     if let monitor {
       NSEvent.removeMonitor(monitor)
       Self.monitor = nil
@@ -1048,6 +1054,7 @@ private final class Decoration {
         pop?.close()
         row?.needsDisplay = true
         refreshLists?()
+        for list in RTViews(RTRadianTabList) { PinnedTint.update(list) }
       }, name: v[0], tint: Color(nsColor: Art.color(v[1])))
     let p = NSPopover()
     pop = p
