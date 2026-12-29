@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Follow Radian's selection instead of guessing the threshold from distance or
 /// velocity. Only check for the presence of an entry, never read its contents.
-private struct Swipe {
+private struct Swipe: Equatable {
+    let touchesActive: Bool
     let forward: Bool
     let progress: CGFloat
     let selected: Bool
@@ -21,6 +22,7 @@ private struct Swipe {
         case "forward": forward = true
         default: return nil
         }
+        touchesActive = fields.descendant("touchesActive") as? Bool ?? true
         self.progress = max(0, progress)
         self.selected = !Mirror(reflecting: selected).children.isEmpty
         self.completing = completing
@@ -81,7 +83,14 @@ private final class Bubble: NSView {
     private weak var pane: NSView?
     private weak var border: NSView?
     private weak var indicator: NSView?
-    private let cover = CALayer(), backing = CALayer()
+    private final class Cover: CALayer {
+        var ended: Swipe?
+    }
+    private let cover = Cover(), backing = CALayer()
+    private var watch: Timer?
+    private var monitor: Any?
+    private var released: CFTimeInterval?
+    private var retracting = false
     private weak var material: NSView?
     private weak var frameMaterial: NSView?
     private var tints: [CALayer] = []
@@ -107,6 +116,12 @@ private final class Bubble: NSView {
     @objc static func update(_ view: NSView) {
         guard !view.isHidden, view.window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let notices = view.superview, let sample = Swipe(notices) else { return restore(view) }
+        // An interrupted gesture can leave Radian's own arrow visible. Keep
+        // just its empty mask until Radian hides it or starts a new gesture.
+        if let cover = view.layer?.mask as? Cover, let ended = cover.ended {
+            guard sample.touchesActive && !sample.completing && sample != ended else { return }
+            view.layer?.mask = nil
+        }
         if let old = current(view), old.swipe.forward != sample.forward || (old.swipe.completing && !sample.completing) {
             restore(view)
         }
@@ -115,17 +130,75 @@ private final class Bubble: NSView {
     }
 
     @objc static func restore(_ view: NSView) {
-        guard let drop = current(view) else { return }
-        drop.link?.invalidate()
-        drop.link = nil
-        if view.layer?.mask === drop.cover { view.layer?.mask = nil }
-        if drop.pane?.layer?.mask === drop.pageMask { drop.pane?.layer?.mask = nil }
-        if drop.border?.layer?.mask === drop.borderMask { drop.border?.layer?.mask = nil }
-        drop.backing.removeFromSuperlayer()
-        for tint in drop.tints { tint.removeFromSuperlayer() }
-        drop.surface.removeFromSuperlayer()
-        drop.bubble.removeFromSuperview()
-        objc_setAssociatedObject(view, &key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        current(view)?.detach()
+        if view.layer?.mask is Cover { view.layer?.mask = nil }
+    }
+
+    private func detach() {
+        guard cover.ended == nil else { return }
+        cover.ended = swipe
+        watch?.invalidate()
+        watch = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        NotificationCenter.default.removeObserver(self)
+        link?.invalidate()
+        link = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if pane?.layer?.mask === pageMask { pane?.layer?.mask = nil }
+        if border?.layer?.mask === borderMask { border?.layer?.mask = nil }
+        backing.removeFromSuperlayer()
+        for tint in tints { tint.removeFromSuperlayer() }
+        surface.removeFromSuperlayer()
+        bubble.removeFromSuperview()
+        CATransaction.commit()
+        if let indicator, Self.current(indicator) === self {
+            objc_setAssociatedObject(indicator, &Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+    }
+
+    @objc private func interrupted(_ notification: Notification) { detach() }
+
+    // setFrame: can stop before setHidden: arrives. Observe finger lift even
+    // when the arrow has settled and its display link is no longer running.
+    private func observeRelease(in window: NSWindow) {
+        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: name, object: window)
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak window] event in
+            guard let self, let window, event.window === window || (event.window == nil && window.isKeyWindow) else { return event }
+            if !event.phase.intersection([.ended, .cancelled]).isEmpty {
+                self.released = CACurrentMediaTime()
+            } else if event.phase.contains(.began) {
+                self.released = nil
+            }
+            return event
+        }
+        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.checkRelease()
+        }
+        watch = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func checkRelease() {
+        guard let view = indicator, let notices = view.superview, view.window != nil,
+              !view.isHiddenOrHasHiddenAncestor, let live = Swipe(notices) else { return detach() }
+        let now = CACurrentMediaTime()
+        if live != swipe { Self.update(view); return }
+        if retracting || swipe.completing {
+            if now - start > 0.32 { detach() }
+            return
+        }
+        guard let released, now - released >= 0.10 else { return }
+        // Give Radian first chance to finish or continue with momentum.
+        // This changes the presentation only. Never issue a history command.
+        retracting = true
+        start = now
+        fromSplit = split
+        draw(now)
     }
 
     private init?(_ view: NSView, _ sample: Swipe) {
@@ -195,17 +268,29 @@ private final class Bubble: NSView {
         arrow.fillColor = nil
         arrow.lineJoin = .round
         arrow.lineCap = .round
-        arrow.lineWidth = 2.55
-        arrow.strokeColor = dark ? NSColor.white.cgColor : NSColor.black.cgColor
+        // A light web page can sit beneath a dark window (and vice versa).
+        // Give the chevron a narrow contrasting edge without tinting the glass.
+        let contrast: NSColor = dark ? .black : .white
+        arrow.lineWidth = 3.45
+        arrow.strokeColor = contrast.withAlphaComponent(0.42).cgColor
         let path = CGMutablePath()
         path.move(to: CGPoint(x: 3.5, y: -7))
         path.addLine(to: CGPoint(x: -3.5, y: 0))
         path.addLine(to: CGPoint(x: 3.5, y: 7))
         arrow.path = path
-        arrow.shadowColor = dark ? NSColor.black.cgColor : NSColor.white.cgColor
-        arrow.shadowOpacity = 0.36
-        arrow.shadowOffset = CGSize(width: 0, height: 1)
-        arrow.shadowRadius = 1.6
+        arrow.shadowColor = contrast.cgColor
+        arrow.shadowOpacity = 0.6
+        arrow.shadowOffset = CGSize(width: 0, height: 0.5)
+        arrow.shadowRadius = 1.5
+        let ink = CAShapeLayer()
+        ink.contentsScale = arrow.contentsScale
+        ink.lineJoin = .round
+        ink.lineCap = .round
+        ink.lineWidth = 2.55
+        ink.path = path
+        ink.fillColor = nil
+        ink.strokeColor = dark ? NSColor.white.cgColor : NSColor.black.cgColor
+        arrow.addSublayer(ink)
         // Crossfade at the join only. Keep some of the actual space behind
         // the page all the way through separation, even under the far rim.
         // Regular glass diffuses more of the background than clear glass.
@@ -236,10 +321,23 @@ private final class Bubble: NSView {
         surface.zPosition = 2
         host.addSublayer(surface)
         objc_setAssociatedObject(view, &Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        if let window = view.window { observeRelease(in: window) }
     }
 
     private func track(_ next: Swipe) {
         let now = CACurrentMediaTime()
+        if retracting {
+            guard next != swipe else { return }
+            retracting = false
+            released = nil
+            start = now
+            fromSplit = split
+        }
+        if next.touchesActive && !swipe.touchesActive {
+            released = nil
+        } else if (!next.touchesActive && released == nil) || (released != nil && next.progress != swipe.progress) {
+            released = now
+        }
         if now - last > 0.09 {
             speed = 0
         } else if !next.completing, now > last {
@@ -261,23 +359,24 @@ private final class Bubble: NSView {
         guard let view = indicator, let pane, let page = pane.layer, let root = pane.superview,
               page.mask === pageMask, view.layer?.mask === cover, view.window != nil,
               surface.superlayer === root.layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            link?.invalidate()
-            if let indicator { Self.restore(indicator) }
+            if let indicator { Self.restore(indicator) } else { detach() }
             return
         }
         let elapsed = now - start
         var progress = swipe.progress
         var exit: CGFloat = 0
         var moving = false
-        if swipe.completing {
-            let t = min(1, elapsed / (0.22 - speed * 0.055))
-            moving = t < 1
+        if swipe.completing || retracting {
+            let duration = retracting ? 0.16 : 0.22 - speed * 0.055
+            let t = min(1, elapsed / duration)
+            if t >= 1 { return detach() }
+            moving = true
             if swipe.selected {
                 split = 1 - (1 - fromSplit) * pow(max(0, 1 - 4 * t), 2)
                 exit = t * t * (3 - 2 * t)
             } else {
                 split = fromSplit * max(0, 1 - 5 * t)
-                progress = min(1.25, progress) * pow(1 - t, 2)
+                progress = min(1.25, progress) * (1 - t * t * (3 - 2 * t))
             }
         } else if swipe.selected {
             let t = min(1, elapsed / 0.25)
@@ -322,7 +421,7 @@ private final class Bubble: NSView {
             mask.addPath(drop.contour, transform: transform)
         }
         let full = coverage >= strip.width - 1
-        let span = full ? 0.47 : max(0.01, coverage / strip.width)
+        let span = full ? 0.52 : max(0.01, coverage / strip.width)
         backdrop.endPoint = CGPoint(x: swipe.forward ? 1 - span : span, y: 0.5)
         backdrop.opacity = full ? (bubble.clear ? 0.48 : 0.38) : 1
         for tint in tints {
@@ -348,7 +447,8 @@ private final class Bubble: NSView {
         bubble.update(frame: root.convert(strip, from: pane), drop: drop, brightness: brightness)
         arrow.position = CGPoint(x: drop.center - 1, y: 0)
         arrow.opacity = Float(drop.ink * (0.7 + 0.3 * min(1, split)))
-        arrow.setAffineTransform(CGAffineTransform(scaleX: drop.radius / 22, y: drop.radius / 22))
+        let iconScale = drop.radius / 22 * (0.82 + 0.18 * drop.ink)
+        arrow.setAffineTransform(CGAffineTransform(scaleX: iconScale, y: iconScale))
         CATransaction.commit()
     }
 

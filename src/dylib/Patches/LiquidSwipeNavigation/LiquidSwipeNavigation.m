@@ -56,7 +56,7 @@ RT_PATCH(LiquidSwipeNavigation) {
     .key = @"liquidSwipeNavigation",
     .order = 26,
     .title = @"Liquid Swipe Navigation",
-    .detail = @"Back and forward gestures pull a glass arrow out of your space’s border.",
+    .detail = @"Swipe until the arrow comes free, then release to go back or forward.",
     .section = @"Sidebar",
     .color = RTColorBlue,
     .glyph = @"<path opacity='0.55' d='M8 7C8 14 14 14 19 12A11 11 0 1 1 19 32C14 30 8 30 8 37'/>"

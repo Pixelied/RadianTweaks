@@ -25,7 +25,7 @@ private final class Contents: NSView {
             return label
         }
         memory = line(details.memory, font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular), opacity: 0.82)
-        _ = line(details.address, font: .systemFont(ofSize: 12), opacity: 0.82)
+        line(details.address, font: .systemFont(ofSize: 12), opacity: 0.78)?.lineBreakMode = .byTruncatingMiddle
         _ = line(details.title, font: .systemFont(ofSize: 13, weight: .semibold), opacity: 1)
         if let image = details.image {
             let inset: CGFloat = details.bezel ? 6 : 0
@@ -78,6 +78,11 @@ private final class Preview: NSView {
 
     func show(_ next: Contents, frame target: NSRect, animated: Bool) {
         let old = contents
+        // A fast sweep can interrupt a crossfade. Only the immediately
+        // preceding card may fade, and never carry a photo onto a blank tab.
+        for view in stage.subviews where view !== old || !next.hasPhoto {
+            view.removeFromSuperview()
+        }
         contents = next
         // Glass this small hardly blurs, so the page's own text would show behind ours.
         glass.tintColor = next.hasPhoto ? nil : NSColor(name: nil) { appearance in
@@ -106,6 +111,10 @@ private final class Preview: NSView {
     }
 
     func fade(in appears: Bool) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if !appears { removeFromSuperview() }
+            return
+        }
         if appears { alphaValue = 0 }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = appears ? 0.14 : 0.1

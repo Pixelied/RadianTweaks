@@ -159,7 +159,7 @@ import AppKit
             details["footer"]?.set(Optional(problem))
         } else if details["footer"]?.unwrapped == nil {
             let hints = tab ? site.hints(in: sites, aliases: SearchAliases.saved) : []
-            let tip = hints.isEmpty ? "" : " Try " + hints.joined(separator: ", ") + " followed by Tab."
+            let tip = hints.isEmpty ? "" : " Press Tab after " + hints.formatted(.list(type: .or)) + "."
             details["footer"]?.set(Optional("Separate shortcuts with commas." + tip))
         }
         if let button = buttons.first(where: { $0["id"]?.get(String.self) == "save" }),

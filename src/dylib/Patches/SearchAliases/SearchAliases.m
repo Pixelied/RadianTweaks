@@ -28,7 +28,7 @@ RT_PATCH(SearchAliases) {
     .key = @"searchAliases",
     .order = 111,
     .title = @"Smart Search Shortcuts",
-    .detail = @"Press Tab after a unique prefix or initials, like yo or yt for YouTube. Add your own comma-separated shortcuts in Website Search.",
+    .detail = @"Type yt and press Tab to search YouTube. Add your own shortcuts in Website Search.",
     .section = @"Websites",
     .color = RTColorPink,
     .glyph = @"<circle cx='18' cy='18' r='10'/><path d='M25.5 25.5L35 35'/><path opacity='0.55' d='M14 18H22M18 14V22'/>",
