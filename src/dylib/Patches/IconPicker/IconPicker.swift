@@ -261,17 +261,19 @@ private final class FolderTint {
     matrix?.setValue(channel(color.blueComponent), forKey: "inputBVector")
     filter = matrix
     if let matrix { layer.filters = (layer.filters ?? []) + [matrix] }
-    // Derive both bevel tones from the folder tint, independently of the UI theme.
-    let rgb = SIMD3<Double>(color.redComponent, color.greenComponent, color.blueComponent)
-    let white = SIMD3<Double>(repeating: 1)
-    func linear(_ x: Double) -> Double {
-      x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+    // Keep the folder hue in both the recessed stroke and its lower lip.
+    // Saturated colors need a colored shadow, even on a light background.
+    let h = color.hueComponent, s = color.saturationComponent, v = color.brightnessComponent
+    func tone(_ saturation: CGFloat, _ brightness: CGFloat) -> SIMD3<Double> {
+      let c = NSColor(hue: h, saturation: saturation, brightness: brightness, alpha: 1)
+        .usingColorSpace(.sRGB) ?? color
+      return SIMD3(c.redComponent, c.greenComponent, c.blueComponent)
     }
-    let luminance = 0.2126 * linear(rgb.x) + 0.7152 * linear(rgb.y) + 0.0722 * linear(rgb.z)
-    let lift = luminance < 0.18
-    ink = lift ? white * 0.82 + rgb * 0.18 : rgb * 0.19
-    highlight = rgb * 0.32 + white * 0.68
-    strength = lift ? 0.85 : 0.72
+    let lift = v < 0.55 || (color.redComponent * 0.21 + color.greenComponent * 0.72
+      + color.blueComponent * 0.07 < 0.23)
+    ink = lift ? tone(s * 0.65, min(1, v + 0.44)) : tone(min(1, s * 1.3), v * 0.66)
+    highlight = tone(s * 0.42, min(1, v + 0.56))
+    strength = 0.94
     if preview { attach(to: layer.superlayer) }
   }
 
