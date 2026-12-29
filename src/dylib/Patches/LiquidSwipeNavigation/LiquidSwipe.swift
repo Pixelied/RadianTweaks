@@ -297,11 +297,8 @@ private final class Bubble: NSView {
         for fade in [transition, backdrop] {
             fade.colors = [0, 0.035, 0.5, 0.965, 1].map { NSColor.black.withAlphaComponent($0).cgColor }
             fade.locations = [0, 0.15, 0.5, 0.85, 1]
-            let start: CGFloat = fade === transition ? 0.055 : 0
-            fade.startPoint = CGPoint(x: sample.forward ? 1 - start : start, y: 0.5)
-            let span: CGFloat = fade === transition ? 0.24 : 0.47
-            fade.endPoint = CGPoint(x: sample.forward ? 1 - span : span, y: 0.5)
         }
+        backdrop.startPoint = CGPoint(x: sample.forward ? 1 : 0, y: 0.5)
         bubble.layer?.mask = transition
         pageMask.addSublayer(backdrop)
         bubble.alphaValue = 0
@@ -444,6 +441,10 @@ private final class Bubble: NSView {
         surface.setAffineTransform(CGAffineTransform(scaleX: sign * scale, y: scale))
         backdrop.frame = strip
         transition.frame = CGRect(origin: .zero, size: strip.size)
+        let start = drop.glassInset / surface.bounds.width
+        let end = start + 20 / surface.bounds.width
+        transition.startPoint = CGPoint(x: swipe.forward ? 1 - start : start, y: 0.5)
+        transition.endPoint = CGPoint(x: swipe.forward ? 1 - end : end, y: 0.5)
         bubble.update(frame: root.convert(strip, from: pane), drop: drop)
         arrow.position = CGPoint(x: drop.center - 1, y: 0)
         arrow.opacity = Float(drop.ink * (0.7 + 0.3 * min(1, split)))

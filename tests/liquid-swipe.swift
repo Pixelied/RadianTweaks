@@ -8,11 +8,17 @@ import CoreGraphics
         var opacity = Drop(progress: 0, separation: 0).glassOpacity
         precondition(opacity == 0)
         var previous: CGFloat = 0
+        var inset: CGFloat = 0
         for step in 1...100 {
             let drop = Drop(progress: CGFloat(step) / 100, separation: 0)
             precondition((opacity...1).contains(drop.glassOpacity))
             if step >= 20 { precondition(drop.glassOpacity == 1) }
             opacity = drop.glassOpacity
+            // The native effect must start inside the circular tip, past the neck.
+            precondition(drop.glassInset >= inset)
+            precondition(drop.glassInset >= drop.center - drop.radius - 0.001)
+            if step >= 80 { precondition(drop.glassInset < drop.center) }
+            inset = drop.glassInset
             let path = drop.contour, bounds = path.boundingBoxOfPath
             precondition(bounds.maxX > previous && bounds.minX >= -0.001)
             precondition(abs(bounds.midY) < 0.001)
@@ -29,6 +35,12 @@ import CoreGraphics
         precondition(ready.contour.boundingBoxOfPath.minX > 0)
         precondition(ready.contour.contains(CGPoint(x: ready.center, y: 0)))
         precondition(ready.ink == 1)
+        for step in 1...100 {
+            let drop = Drop(progress: 1, separation: CGFloat(step) / 100)
+            precondition(drop.glassInset <= inset)
+            inset = drop.glassInset
+        }
+        precondition(ready.glassInset == Drop(progress: 0, separation: 0).glassInset)
         precondition(Drop(progress: 1, separation: 1, exit: 1).glassOpacity == 0)
         precondition(ready.shoulder == 0 && ready.glass == ready.contour)
         precondition(Drop(progress: 2, separation: 1, exit: 1).contour.isEmpty)

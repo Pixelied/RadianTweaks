@@ -11,6 +11,7 @@ struct Drop {
     let radius: CGFloat
     let ink: CGFloat
     let glassOpacity: CGFloat
+    let glassInset: CGFloat
 
     init(progress: CGFloat, separation: CGFloat, exit: CGFloat = 0) {
         let p = min(1, max(0, progress))
@@ -19,6 +20,11 @@ struct Drop {
         let pull = p * (73 - 12 * p) // less travel near the end
         center = pull - 22 + 10 * separation + 12 * stretch / (1 + stretch) + 5 * exit
         radius = 22 * (1 - exit) * (1 + 0.045 * sin(.pi * split))
+        // At a tight neck, the two opposing glass rims refract into each other.
+        // Keep the frame material there and reveal the glass from the round tip's
+        // inner tangent. Return to the normal inset as the bubble pulls free.
+        let inset: CGFloat = 6
+        glassInset = inset + max(0, pull - 44 - inset) * (1 - split)
         let edge = min(1, p * 5)
         glassOpacity = edge * edge * (3 - 2 * edge) * (1 - exit)
         let reveal = min(1, max(0, (p - 0.28) / 0.52))
