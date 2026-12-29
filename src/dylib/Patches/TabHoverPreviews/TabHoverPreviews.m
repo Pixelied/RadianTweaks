@@ -31,11 +31,12 @@ static BOOL Available(void) { return class_getInstanceVariable(RTClass(RTRadianT
 
 RT_PATCH(TabHoverPreviews) {
     .key = @"tabHoverPreviews",
-    .order = 31,
+    .order = 60,
     .title = @"Tab Hover Previews",
-    .section = @"Sidebar",
+    .detail = @"Sleeping tabs stay asleep, and details that aren’t available are left out.",
+    .section = @"Tabs & Gestures",
     .color = RTColorIndigo,
-    .glyph = @"<rect x='8' y='9' width='28' height='26' rx='5'/><path opacity='0.55' d='M8 26H36M14 30.5H23'/>",
+    .glyph = @"<rect x='8' y='9' width='28' height='26' rx='6'/><path d='M8 25H36M14 30H22'/>",
     .classes = RTClasses(RTRadianTabRow),
     .available = Available,
     .install = Install,
@@ -46,10 +47,10 @@ RT_PATCH(TabHoverPreviews) {
 static void Changed(RTPatch *patch) { [RTTabPreviews dismiss]; }
 
 #define DETAIL(name, preference, position, label) \
-    RT_PATCH(name) { .key = @preference, .partOf = @"tabHoverPreviews", .order = position, .section = @"Sidebar", \
+    RT_PATCH(name) { .key = @preference, .partOf = @"tabHoverPreviews", .order = position, .section = @"Tabs & Gestures", \
                      .title = @label, .onByDefault = YES, .apply = Changed }
 
-DETAIL(PreviewThumbnail, "previewThumbnail", 32, "Page Thumbnail");
-DETAIL(PreviewTitle, "previewTitle", 33, "Tab Title");
-DETAIL(PreviewURL, "previewURL", 34, "Short URL");
-DETAIL(PreviewMemory, "previewMemory", 35, "Estimated Memory");
+DETAIL(PreviewThumbnail, "previewThumbnail", 61, "Page Thumbnail");
+DETAIL(PreviewTitle, "previewTitle", 62, "Tab Title");
+DETAIL(PreviewURL, "previewURL", 63, "Web Address");
+DETAIL(PreviewMemory, "previewMemory", 64, "Estimated Memory");

@@ -54,13 +54,12 @@ static NSString *Verify(RTPatch *patch) {
 
 RT_PATCH(LiquidSwipeNavigation) {
     .key = @"liquidSwipeNavigation",
-    .order = 26,
+    .order = 55,
     .title = @"Liquid Swipe Navigation",
     .detail = @"As you swipe back or forward, the page edge stretches into a Liquid Glass bubble around the arrow.",
-    .section = @"Sidebar",
-    .color = RTColorBlue,
-    .glyph = @"<path opacity='0.55' d='M8 7C8 14 14 14 19 12A11 11 0 1 1 19 32C14 30 8 30 8 37'/>"
-              "<path d='M26 16L20 22L26 28'/>",
+    .section = @"Tabs & Gestures",
+    .color = RTColorIndigo,
+    .glyph = @"<path d='M9 7.5C9 14 14.5 14 19 12A11 11 0 1 1 19 32C14.5 30 9 30 9 36.5'/><path d='M25.5 17L20.5 22L25.5 27'/>",
     .classes = RTClasses(RTRadianHistorySwipe, RTRadianNotices, RTRadianPane, RTRadianPaneBorder, RTRadianFrame, RTRadianMaterial),
     .available = Available,
     .install = Install,

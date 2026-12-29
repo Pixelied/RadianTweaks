@@ -24,17 +24,17 @@ To remove everything, choose **Remove RadianTweaks** at the bottom of the Tweaks
 
 ## Liquid Swipe Navigation
 
-Turn on **Liquid Swipe Navigation** in **Tweaks → Sidebar**. Swipe back or forward and the arrow stretches out from the edge of the page. Release when it comes free to navigate, or slide back to cancel. Radian controls the threshold and trackpad feedback. With Reduce Motion on, Radian keeps its usual indicator.
+Turn on **Liquid Swipe Navigation** in **Tweaks → Tabs & Gestures**. Swipe back or forward and the arrow stretches out from the edge of the page. Release when it comes free to navigate, or slide back to cancel. Radian controls the threshold and trackpad feedback. With Reduce Motion on, Radian keeps its usual indicator.
 
 ## Tab Hover Previews
 
-In **Tweaks → Sidebar**, open **Tab Hover Previews** and turn it on. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot, so tabs that are on screen don’t have one. Hovering keeps sleeping tabs asleep. With **Window Bezel** enabled, the thumbnail has a small inset. Otherwise it reaches the top and sides of the preview.
+Turn on **Tab Hover Previews** in **Tweaks → Tabs & Gestures**. Choose which details to show when you pause over a tab. The thumbnail comes from Radian’s last snapshot, so tabs that are on screen don’t have one. Hovering keeps sleeping tabs asleep. With **Window Bezel** enabled, the thumbnail has a small inset. Otherwise it reaches the top and sides of the preview.
 
 **Estimated memory** shows the main renderer’s footprint from CEF’s task manager. It can include shared work or leave out other processes. Missing details are omitted. If none of the selected details are available, the preview stays hidden.
 
 ## Smart Search Shortcuts
 
-Turn on **Smart Search Shortcuts** in **Tweaks → Websites**. For a site named **YouTube**, try `y`, `yo` or `yt`, then press **Tab** and type your query. The editor shows which shortcuts are available. Radian’s Tab activation must be on. A space after a suggested shortcut keeps ordinary typing intact.
+Turn on **Smart Search Shortcuts** in **Tweaks → Search**. For a site named **YouTube**, try `y`, `yo` or `yt`, then press **Tab** and type your query. The editor shows which shortcuts are available. Radian’s Tab activation must be on. A space after a suggested shortcut keeps ordinary typing intact.
 
 Suggestions use the first one or two characters and the initials. They are computed locally from configured sites. Radian’s own matches come first, followed by saved shortcuts. If two sites suggest the same word, neither claims it.
 
