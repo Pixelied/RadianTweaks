@@ -17,71 +17,43 @@ static NSString *Verify(RTPatch *patch) {
 }
 
 
-static BOOL sWatchInstalled = NO;
-static BOOL sPickerOn = NO;
-static BOOL sTileTintOn = NO;
-
-static void Watch(const char *name, SEL selector) {
+static void Watch(RTPatch *patch, const char *name, SEL selector) {
     Class listClass = RTClass(RTRadianTabList);
-    Class rowClass = RTClass(RTRadianTabRow);
     __block void (*original)(id, SEL);
     original = (void *)RTHook(name, selector, imp_implementationWithBlock(^(NSView *view) {
         original(view, selector);
-        if (!sPickerOn && !sTileTintOn) return;
+        if (!patch->on) return;
         NSView *list = view;
         while (list && ![list isKindOfClass:listClass]) list = list.superview;
-        if (!list) return;
-        if ([view isKindOfClass:rowClass]) [RTIconPicker syncRow:view inList:list];
-        [RTIconPicker invalidateList:list];
+        if (list) [RTIconPicker invalidateList:list];
     }));
 }
 
-static void EnsureWatch(void) {
-    if (sWatchInstalled) return;
-    sWatchInstalled = YES;
-    Watch(RTRadianTabList, @selector(layout));
-    Watch(RTRadianTabList, @selector(viewDidMoveToWindow));
-    Watch(RTRadianTabList, @selector(viewDidChangeEffectiveAppearance));
-    Watch(RTRadianTabRow, @selector(layout));
-    Watch(RTRadianFolderRow, @selector(layout));
+static void Install(RTPatch *patch) {
+    __block void (*moveEditor)(id, SEL);
+    moveEditor = (void *)RTHook("SavedFolderEditorView", @selector(viewDidMoveToWindow),
+        imp_implementationWithBlock(^(NSView *view) {
+            moveEditor(view, @selector(viewDidMoveToWindow));
+            if (patch->on) [RTIconPicker editorMoved:view];
+        }));
+    Watch(patch, RTRadianTabList, @selector(layout));
+    Watch(patch, RTRadianTabList, @selector(viewDidMoveToWindow));
+    Watch(patch, RTRadianTabList, @selector(viewDidChangeEffectiveAppearance));
+    Watch(patch, RTRadianTabRow, @selector(layout));
+    Watch(patch, RTRadianFolderRow, @selector(layout));
     RTIconPicker.refreshLists = ^{
         for (NSView *list in RTViews(RTRadianTabList)) [RTIconPicker invalidateList:list];
     };
 }
 
-static void Install(RTPatch *patch) {
-    EnsureWatch();
-    __block void (*moveEditor)(id, SEL);
-    moveEditor = (void *)RTHook("SavedFolderEditorView", @selector(viewDidMoveToWindow),
-        imp_implementationWithBlock(^(NSView *view) {
-            moveEditor(view, @selector(viewDidMoveToWindow));
-            if (sPickerOn) [RTIconPicker editorMoved:view];
-        }));
-}
-
-static void InstallTileTint(RTPatch *patch) { EnsureWatch(); }
-
 static void Apply(RTPatch *patch) {
-    sPickerOn = patch->on;
     [RTIconPicker setActive:patch->on];
-    if (patch->on && RTIconPicker.refreshLists) RTIconPicker.refreshLists();
-}
-static void ApplyTileTint(RTPatch *patch) {
-    sTileTintOn = patch->on;
-    [RTIconPicker setTileTint:patch->on];
-    if (patch->on && RTIconPicker.refreshLists) RTIconPicker.refreshLists();
+    if (patch->on) RTIconPicker.refreshLists();
 }
 RT_PATCH(IconPicker) {
- .key = @"dooPicker", .order = 35, .title = @"Icon Picker", .section = @"Tabs",
+ .key = @"dooPicker", .order = 65, .title = @"Icon Picker", .section = @"Tabs & Gestures",
  .detail = @"Right-click a tab and choose Change Icon, or Option-click a tab or folder.",
- .color = RTColorYellow, .glyph = @"<circle cx='22' cy='22' r='13'/><path d='M16 22H28M22 16V28'/>",
+ .color = RTColorIndigo, .glyph = @"<path d='M22 8.5L28 18.5H16Z'/><rect x='9' y='24.5' width='10.5' height='10.5' rx='2.5'/><circle cx='30' cy='29.75' r='5.25'/>",
  .classes = RTClasses(RTRadianTabList, RTRadianTabRow, RTRadianFolderRow),
  .install = Install, .apply = Apply, .verify = Verify,
-};
-RT_PATCH(IconPickerTileTint) {
- .key = @"dooTileTint", .order = 36, .title = @"Tint Tile Backgrounds", .section = @"Tabs",
- .detail = @"Adds a subtle tint from the selected tile’s icon or favicon.",
- .color = RTColorYellow, .glyph = @"<rect x='8' y='10' width='28' height='24' rx='7'/><rect x='14' y='16' width='16' height='12' rx='3.5' fill='white' stroke='none' opacity='0.55'/>",
- .classes = RTClasses(RTRadianTabList, RTRadianTabRow),
- .onByDefault = YES, .install = InstallTileTint, .apply = ApplyTileTint,
 };
