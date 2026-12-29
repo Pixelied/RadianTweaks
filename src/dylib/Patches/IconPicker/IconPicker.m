@@ -72,14 +72,14 @@ static void ApplyTileTint(RTPatch *patch) {
     if (patch->on && RTIconPicker.refreshLists) RTIconPicker.refreshLists();
 }
 RT_PATCH(IconPicker) {
- .key = @"dooPicker", .order = 35, .title = @"Icon Picker", .section = @"Icon Picker",
+ .key = @"dooPicker", .order = 35, .title = @"Icon Picker", .section = @"Tabs",
  .detail = @"Right-click a tab and choose Change Icon, or Option-click a tab or folder.",
  .color = RTColorYellow, .glyph = @"<circle cx='22' cy='22' r='13'/><path d='M16 22H28M22 16V28'/>",
  .classes = RTClasses(RTRadianTabList, RTRadianTabRow, RTRadianFolderRow),
  .install = Install, .apply = Apply, .verify = Verify,
 };
 RT_PATCH(IconPickerTileTint) {
- .key = @"dooTileTint", .order = 36, .title = @"Tint Tile Backgrounds", .section = @"Icon Picker",
+ .key = @"dooTileTint", .order = 36, .title = @"Tint Tile Backgrounds", .section = @"Tabs",
  .detail = @"Adds a subtle tint from the selected tile’s icon or favicon.",
  .color = RTColorYellow, .glyph = @"<rect x='8' y='10' width='28' height='24' rx='7'/><rect x='14' y='16' width='16' height='12' rx='3.5' fill='white' stroke='none' opacity='0.55'/>",
  .classes = RTClasses(RTRadianTabList, RTRadianTabRow),
