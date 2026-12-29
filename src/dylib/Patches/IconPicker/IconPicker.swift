@@ -713,7 +713,13 @@ private final class Decoration {
   private static var contextID: String?
   private static weak var editorPanel: NSView?
   private static weak var editorList: NSView?
-  private static weak var editorIcon: CALayer?
+  private final class FolderButton: NSButton {
+    override var acceptsFirstResponder: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+  }
+  private static weak var editorButton: FolderButton?
+  private static var originalName: String?
   private static var editorID: String?
   private static var editorTint: FolderTint?
 
@@ -722,7 +728,9 @@ private final class Decoration {
     editorTint = nil
     editorPanel = nil
     editorList = nil
-    editorIcon = nil
+    editorButton?.removeFromSuperview()
+    editorButton = nil
+    originalName = nil
     editorID = nil
   }
 
@@ -748,7 +756,17 @@ private final class Decoration {
         editorPanel = panel
         editorList = list
         editorID = id
-        editorIcon = icon
+        originalName = (child(panel, "nameField") as? NSTextField)?.stringValue
+        let button = FolderButton(frame: icon.frame.insetBy(dx: -4, dy: -4))
+        button.title = ""
+        button.isBordered = false
+        button.isTransparent = true
+        button.toolTip = "Change icon and color"
+        button.setAccessibilityLabel(button.toolTip)
+        button.target = IconPicker.self
+        button.action = #selector(pickFromEditor(_:))
+        panel.addSubview(button)
+        editorButton = button
         if let value = choices[id], value.count == 2 {
           CATransaction.begin()
           CATransaction.setDisableActions(true)
@@ -763,23 +781,30 @@ private final class Decoration {
     }
   }
 
-  private static func pickFromEditor(_ event: NSEvent) -> Bool {
-    guard let panel = editorPanel, let window = panel.window, window === event.window,
-      let icon = editorIcon, icon.frame.insetBy(dx: -3, dy: -3).contains(
-        panel.convert(event.locationInWindow, from: nil)),
+  @objc private static func pickFromEditor(_ sender: NSButton) {
+    guard sender === editorButton, let panel = editorPanel, let window = panel.window,
       let list = editorList, let id = editorID,
-      let field = child(panel, "nameField") as? NSTextField else { return false }
+      let field = child(panel, "nameField") as? NSTextField else { return }
     if field.currentEditor() == nil { window.makeFirstResponder(field) }
-    guard let editor = field.currentEditor() else { return false }
-    // Use the native Return action so pending renames are preserved.
-    editor.doCommand(by: NSSelectorFromString("insertNewline:"))
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak list] in
-      guard monitor != nil, let list, list.window != nil, editorPanel == nil || !window.isVisible,
-        let row = items(list).first(where: { $0.2 && $0.1 == id })?.0,
+    guard let editor = field.currentEditor() else { return }
+    let command = editor.string == originalName ? "cancelOperation:" : "insertNewline:"
+    editor.doCommand(by: NSSelectorFromString(command))
+
+    // Return and Escape dismiss asynchronously. Wait for the native panel to leave.
+    func present(_ remaining: Int) {
+      guard monitor != nil, list.window != nil, editorPanel == nil || editorPanel === panel,
+        pop == nil else { return }
+      if panel.window === window && window.isVisible {
+        if remaining > 0 {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { present(remaining - 1) }
+        }
+        return
+      }
+      guard let row = items(list).first(where: { $0.2 && $0.1 == id })?.0,
         row.window != nil else { return }
       show(row, id, true)
     }
-    return true
+    DispatchQueue.main.async { present(40) }
   }
 
   private static let iconAction = #selector(changeIcon(_:))
@@ -865,7 +890,6 @@ private final class Decoration {
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
       contextID = nil
       let flags = e.modifierFlags.intersection([.option, .shift, .command, .control])
-      if e.type == .leftMouseDown && flags.isEmpty && pickFromEditor(e) { return nil }
       if editorPanel == nil {
         editorList = nil
         editorID = nil
