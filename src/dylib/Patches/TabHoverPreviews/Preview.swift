@@ -5,6 +5,7 @@ private final class Preview: NSView {
 
     // Build a fresh card for each tab. A missing snapshot or sample takes no space.
     init?(_ details: Details, width: CGFloat) {
+        let radius: CGFloat = 18
         let body = NSView()
         var height: CGFloat = 0
         func line(_ text: String?, size: CGFloat, weight: NSFont.Weight, opacity: CGFloat) {
@@ -31,10 +32,7 @@ private final class Preview: NSView {
             let photo = NSView(frame: NSRect(x: inset, y: height > 0 ? height + 10 : inset,
                                              width: photoWidth, height: round(photoWidth * 0.58)))
             photo.wantsLayer = true
-            photo.layer?.cornerRadius = 18 - inset
-            if !details.bezel && height > 0 {
-                photo.layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-            }
+            photo.layer?.cornerRadius = radius - inset
             photo.layer?.cornerCurve = .continuous
             photo.layer?.masksToBounds = true
             photo.layer?.contents = image
@@ -63,7 +61,7 @@ private final class Preview: NSView {
             } else {
                 glass.style = .regular
             }
-            glass.cornerRadius = 18
+            glass.cornerRadius = radius
             glass.contentView = body
             addSubview(glass)
         } else {
@@ -71,7 +69,7 @@ private final class Preview: NSView {
             panel.material = .popover
             panel.blendingMode = .withinWindow
             panel.wantsLayer = true
-            panel.layer?.cornerRadius = 18
+            panel.layer?.cornerRadius = radius
             panel.layer?.cornerCurve = .continuous
             panel.layer?.masksToBounds = true
             panel.addSubview(body)
