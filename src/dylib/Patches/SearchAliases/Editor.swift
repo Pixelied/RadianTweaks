@@ -22,14 +22,15 @@ import AppKit
         }
         let editor = objc_getAssociatedObject(controller, &key) as? AliasEditor ?? AliasEditor()
         objc_setAssociatedObject(controller, &key, editor, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        let sites = currentSites()
+        let preferences = currentPreferences()
+        let sites = websites(in: preferences)
         if path == sitesPath { editor.dialog(controller, sites: sites) }
         editor.save = nil
         if path.count != 3 || editor.draft?.id != path.last { editor.draft = nil }
         for page in shown {
             if page["id"]?["path"]?.get([String].self) == sitesPath { list(page, sites) }
             else if page === shown.last, path.count == 3, let site = sites.first(where: { $0.id == path.last }) {
-                editor.edit(page, site, sites)
+                editor.edit(page, site, sites, tab: preferences?["tabActivatesSiteSearch"]?.get(Bool.self) != false)
             }
         }
         pages.set(elements: shown)
@@ -57,7 +58,7 @@ import AppKit
               let setter = (value.unwrapped ?? value)["set"], setter.type == ((String) -> Void).self else { return false }
         let text = input.string, words = parse(text)
         editor.adding = nil
-        let sites = currentSites()
+        let sites = websites(in: currentPreferences())
         let error = problem(words, nil, sites)
         field.toolTip = error
         field.textColor = error == nil ? .labelColor : .systemRed
@@ -71,8 +72,12 @@ import AppKit
         return true
     }
 
-    private static func currentSites() -> [Website] {
-        NSApp.windows.lazy.compactMap { Website.list(in: $0) }.first?.elements.compactMap(Website.init) ?? []
+    private static func currentPreferences() -> Value? {
+        NSApp.windows.lazy.compactMap { Website.preferences(in: $0) }.first
+    }
+
+    private static func websites(in preferences: Value?) -> [Website] {
+        preferences?["siteSearches"]?.elements.compactMap { Website($0) } ?? []
     }
 
     private func dialog(_ controller: NSObject, sites: [Website]) {
@@ -123,7 +128,7 @@ import AppKit
         sections.set(elements: cards)
     }
 
-    private func edit(_ page: Value, _ site: Website, _ sites: [Website]) {
+    private func edit(_ page: Value, _ site: Website, _ sites: [Website], tab: Bool) {
         guard let sections = page["sections"], let actions = page["actions"] else { return }
         let cards = sections.elements, buttons = actions.elements
         guard let details = cards.first(where: { $0["id"]?.get(String.self) == "details" }),
@@ -153,7 +158,9 @@ import AppKit
         if let problem {
             details["footer"]?.set(Optional(problem))
         } else if details["footer"]?.unwrapped == nil {
-            details["footer"]?.set(Optional("Separate shortcuts with commas, like “youtube, yt”."))
+            let hints = tab ? site.hints(in: sites, aliases: SearchAliases.saved) : []
+            let tip = hints.isEmpty ? "" : " Try " + hints.joined(separator: ", ") + " followed by Tab."
+            details["footer"]?.set(Optional("Separate shortcuts with commas." + tip))
         }
         if let button = buttons.first(where: { $0["id"]?.get(String.self) == "save" }),
            let action = button["perform"], action.type == (() -> Void).self,
@@ -200,7 +207,7 @@ import AppKit
             if word.isEmpty { return "Enter a shortcut on each side of the comma." }
             if word.contains(where: \.isWhitespace) { return "Use a comma between shortcuts." }
             if !seen.insert(word).inserted { return "“\(word)” is listed twice." }
-            if let owner = SearchAliases.nativeOwner(word, sites: others) ?? others.first(where: { saved[$0.id]?.contains(word) == true }) {
+            if let owner = others.first(where: { $0.owns(word) }) ?? others.first(where: { saved[$0.id]?.contains(word) == true }) {
                 return "“\(word)” is already used by \(owner.name)."
             }
         }

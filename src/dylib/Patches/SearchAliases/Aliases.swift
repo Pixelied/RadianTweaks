@@ -1,22 +1,18 @@
 import AppKit
 
-struct Website {
-    let id, name, shortcut, host: String
-
+extension Website {
     init?(_ site: Value) {
         guard let id = site["id"]?.get(String.self), let name = site["name"]?.get(String.self),
               let shortcut = site["shortcut"]?.get(String.self), let address = site["address"]?.get(String.self) else { return nil }
-        self.id = id
-        self.name = name
-        self.shortcut = shortcut
-        host = URL(string: address.replacingOccurrences(of: "%s", with: "query"))?.host ?? ""
+        let host = URL(string: address.replacingOccurrences(of: "%s", with: "query"))?.host ?? ""
+        self.init(id: id, name: name, shortcut: shortcut, host: host)
     }
 
-    static func list(in window: NSWindow?) -> Value? {
+    static func preferences(in window: NSWindow?) -> Value? {
         guard let controller = window?.windowController,
               let search = Mirror(reflecting: controller).descendant("model", "host", "registry", "search") as AnyObject?,
               let type = RTClass(RTRadianSearchSettings), Swift.type(of: search) == type else { return nil }
-        return Value(search, "_preferences")?["siteSearches"]
+        return Value(search, "_preferences")
     }
 }
 
@@ -26,17 +22,9 @@ struct Website {
         set { RTDefaults().set(newValue, forKey: "websiteAliases") }
     }
 
-    static func nativeOwner(_ word: String, sites: [Website]) -> Website? {
-        sites.first { site in
-            let host = site.host.hasPrefix("www.") ? String(site.host.dropFirst(4)) : site.host
-            let label = String(host.split(separator: ".").first ?? "")
-            return [site.shortcut, site.name, site.host, host, label].contains { $0.lowercased() == word }
-        }
-    }
-
     // Let Radian make the offer, chip and query. Only lend its resolver one
     // shortcut while it handles that exact edit. Never write searchPreferences.
-    @objc static func match(_ field: Any, coordinator: NSObject, run: () -> Void) {
+    @objc static func match(_ field: Any, coordinator: NSObject, tab: Bool, run: () -> Void) {
         guard let field = field as? NSTextField, let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText(),
               let model = Mirror(reflecting: coordinator).descendant("parent", "autocomplete", 0),
               Mirror(reflecting: model).descendant("_siteSearch", 0) == nil else { return run() }
@@ -44,14 +32,13 @@ struct Website {
         if input.last == " " { input.removeLast() }
         guard !input.isEmpty, !input.contains(where: \.isWhitespace) else { return run() }
         let word = input.lowercased()
-        let matches = saved.filter { $0.value.contains(word) }
-        guard !matches.isEmpty, let list = Website.list(in: field.window) else { return run() }
+        let aliases = saved
+        guard (tab && word.count <= 4) || aliases.values.contains(where: { $0.contains(word) }),
+              let list = Website.preferences(in: field.window)?["siteSearches"] else { return run() }
         let entries = list.elements
-        let sites = entries.compactMap(Website.init)
-        // Ignore aliases of deleted sites. A newly assigned native shortcut always wins.
-        let owners = sites.indices.filter { matches[sites[$0].id] != nil }
-        guard sites.count == entries.count, nativeOwner(word, sites: sites) == nil,
-              owners.count == 1, let index = owners.first else { return run() }
+        let sites = entries.compactMap { Website($0) }
+        guard sites.count == entries.count,
+              let index = Website.resolve(word, sites: sites, aliases: aliases, infer: tab) else { return run() }
         let original = Value(copying: list)
         entries[index]["shortcut"]?.set(word)
         list.set(elements: entries)

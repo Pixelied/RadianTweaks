@@ -283,7 +283,7 @@ private struct LinkValue { var page: [String]; var detail: String? = nil }
                          footer: "Clear Glass shows more of the background. Turn it off for regular Liquid Glass.")
         if preview {
             return [glass, Card(id: "details", header: "Show in Preview", rows: rows(previewOptions),
-                                footer: "Thumbnails and memory estimates appear only when available. Hovering keeps sleeping tabs asleep.")]
+                                footer: "Window Bezel adds a margin around the thumbnail. Sleeping tabs stay asleep and unavailable details are hidden.")]
         }
         return [glass]
     }

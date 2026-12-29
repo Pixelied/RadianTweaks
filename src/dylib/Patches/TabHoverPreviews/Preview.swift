@@ -26,9 +26,15 @@ private final class Preview: NSView {
         line(details.address, size: 12, weight: .regular, opacity: 0.82)
         line(details.title, size: 13, weight: .semibold, opacity: 1)
         if let image = details.image {
-            let photo = NSView(frame: NSRect(x: 6, y: height > 0 ? height + 10 : 6, width: width - 12, height: round((width - 12) * 0.58)))
+            let inset: CGFloat = details.bezel ? 6 : 0
+            let photoWidth = width - inset * 2
+            let photo = NSView(frame: NSRect(x: inset, y: height > 0 ? height + 10 : inset,
+                                             width: photoWidth, height: round(photoWidth * 0.58)))
             photo.wantsLayer = true
-            photo.layer?.cornerRadius = 12
+            photo.layer?.cornerRadius = 18 - inset
+            if !details.bezel && height > 0 {
+                photo.layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            }
             photo.layer?.cornerCurve = .continuous
             photo.layer?.masksToBounds = true
             photo.layer?.contents = image
@@ -37,7 +43,7 @@ private final class Preview: NSView {
             photo.layer?.contentsRect = CGRect(x: 0, y: max(0, 1 - crop), width: 1, height: min(1, crop))
             photo.layer?.contentsGravity = .resizeAspectFill
             body.addSubview(photo)
-            height = photo.frame.maxY + 6
+            height = photo.frame.maxY + inset
         } else if height > 0 {
             height += 12
         }
@@ -81,7 +87,11 @@ private struct Details: Equatable {
     let bytes: Int64
     let image: CGImage?
 
-    init(_ tab: Any) {
+    let bezel: Bool
+
+    init(_ tab: Any, in root: NSView) {
+        // Each browser window has its own effective shell preferences.
+        bezel = Mirror(reflecting: root).descendant("settings", "windowBezel") as? Bool ?? false
         func show(_ key: String) -> Bool { RTPatchOn(key) }
         let fields = Mirror(reflecting: tab)
         let nav = fields.descendant("_navigation").map(Mirror.init(reflecting:))
@@ -191,7 +201,7 @@ private struct Details: Equatable {
     private func refresh() {
         guard let row, !row.isHiddenOrHasHiddenAncestor, !row.visibleRect.isEmpty,
               let root = row.window?.contentView, let tab = Mirror(reflecting: row).descendant("tab", 0) else { return close() }
-        let next = Details(tab)
+        let next = Details(tab, in: root)
         if next != details {
             let first = preview == nil
             preview?.removeFromSuperview()
