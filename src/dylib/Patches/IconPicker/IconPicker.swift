@@ -805,6 +805,7 @@ private final class Decoration {
 
 @objc(RTIconPicker) final class IconPicker: NSObject {
   private static var menuObserver: NSObjectProtocol?
+  private static var windowObserver: NSObjectProtocol?
   private static weak var contextRow: NSView?
   private static var contextID: String?
   private static weak var editorPanel: NSView?
@@ -1048,7 +1049,8 @@ private final class Decoration {
 
   private static var decorated = [ObjectIdentifier: Decoration]()
   /// The color of the icon someone picked for a tab, for Tint Pinned Tabs.
-  static func pickedColor(_ id: String) -> NSColor? {
+  static func pickedColor(_ tabID: String, in row: NSView) -> NSColor? {
+    let id = storageID(row, fallback: tabID)
     guard monitor != nil, let value = choices[id], value.count == 2 else { return nil }
     return Art.color(value[1])
   }
@@ -1060,6 +1062,8 @@ private final class Decoration {
     }
     if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
     menuObserver = nil
+    if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
+    windowObserver = nil
     clearEditor()
     dragging = false
     dragList = nil
@@ -1076,6 +1080,12 @@ private final class Decoration {
     tintedFolders.values.forEach { $0.remove() }
     tintedFolders.removeAll()
     guard active else { return }
+    // Session restoration can populate the sidebar after its initial layout.
+    windowObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main
+    ) { _ in
+      if !choices.isEmpty { refreshLists?() }
+    }
     menuObserver = NotificationCenter.default.addObserver(
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
     ) { note in
@@ -1159,17 +1169,33 @@ private final class Decoration {
     }
 
   }
+  // A restored pin has a persistent group ID, even if its live page is replaced.
+  // Saved rows can also switch between a live tab and a saved item.
+  private static func storageID(_ row: NSView, fallback id: String) -> String {
+    guard let tab = child(row, "tab") else { return id }
+    let key = child(tab, "_pinnedGroupID") ?? child(tab, "_savedItemID")
+    return text(key as? UUID ?? raw(key) as? UUID) ?? id
+  }
+
   private static func items(_ list: NSView) -> [(NSView, String, Bool)] {
     var result = [(NSView, String, Bool)]()
+    var migrated = false
     for group in ["folderRows", "rows", "tiles"] {
       for (key, v) in pairs(child(list, group)) {
         let folder = group == "folderRows"
         let item: Any? = folder ? key : Mirror(reflecting: key).children.first?.value
         if let id = text(item as? UUID ?? raw(item) as? UUID), let view = v as? NSView {
-          result.append((view, id, folder))
+          let stable = folder ? id : storageID(view, fallback: id)
+          if stable != id, let old = choices[id], choices[stable] == nil {
+            choices[stable] = old
+            choices.removeValue(forKey: id)
+            migrated = true
+          }
+          result.append((view, stable, folder))
         }
       }
     }
+    if migrated { prefs.set(choices, forKey: "dooItems") }
     return result
   }
   private static func show(_ row: NSView, _ id: String, _ folder: Bool) {

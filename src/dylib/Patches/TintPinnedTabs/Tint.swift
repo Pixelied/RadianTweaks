@@ -382,7 +382,7 @@ private final class LoadingBarStyle {
     tinting = true
     defer { tinting = false }
     let layers = iconLayers(in: row)
-    let color = IconPicker.pickedColor(id) ?? icon(of: row, layers: layers).flatMap { TintColor.dominantColor(of: $0) }
+    let color = IconPicker.pickedColor(id, in: row) ?? icon(of: row, layers: layers).flatMap { TintColor.dominantColor(of: $0) }
     let key = ObjectIdentifier(row)
     if RTBool(row, "isSelected") {
       let tile = tiles[key] ?? TileTint(row)
