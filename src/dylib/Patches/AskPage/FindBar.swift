@@ -398,7 +398,8 @@ private final class PassageView: NSView {
         quote.stringValue = source ?? ""
         quote.isHidden = source == nil
         rule.isHidden = source == nil
-        quote.textColor = NSColor.labelColor.withAlphaComponent(0.82)
+        quote.textColor = field?.textColor ?? .labelColor
+        quote.alphaValue = 0.82  // a color with alpha would keep the app's appearance, not the page's
         let edges = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
         let repeated = source?.trimmingCharacters(in: edges).caseInsensitiveCompare(message.trimmingCharacters(in: edges)) == .orderedSame
         answer.stringValue = repeated ? "" : message
