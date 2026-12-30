@@ -9,37 +9,26 @@ import AppKit
     private static let dimmed = NSHashTable<NSView>.weakObjects()
     /// The lists Radian has laid out.
     private static let lists = NSHashTable<NSView>.weakObjects()
-    /// Radian changes a row's layers without laying it out when its tab opens or closes, so the lists are checked again
-    /// right after a click or a key, when that's most likely, and every half second for anything else.
-    private static var timer: Timer?
-    private static var monitor: Any?
+    private static var scheduled = false
 
     @objc static func setOn(_ on: Bool) {
         self.on = on
-        timer?.invalidate()
-        timer = nil
-        monitor.map(NSEvent.removeMonitor)
-        monitor = nil
-        if on {
-            let timer = Timer(timeInterval: 0.5, repeats: true) { _ in refresh() }
-            timer.tolerance = 0.25
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .keyDown]) { event in
-                // Radian handles the event first, and some tabs take a moment to start or stop.
-                for delay in [0, 0.05, 0.15] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { refresh() } }
-                return event
-            }
-            return
-        }
+        guard !on else { return }
         for row in dimmed.allObjects { row.alphaValue = 1 }
         dimmed.removeAllObjects()
         lists.removeAllObjects()
     }
 
-    private static func refresh() {
-        guard on else { return }
-        for list in lists.allObjects where list.window != nil { updateList(list) }
+    /// After a tab opens or closes. Radian changes its row then without laying out the list.
+    @objc static func tabsChanged() {
+        guard on, !scheduled else { return }
+        scheduled = true
+        // Many can open or close at once, so the lists are only checked once after that.
+        DispatchQueue.main.async {
+            scheduled = false
+            guard on else { return }
+            for list in lists.allObjects where list.window != nil { updateList(list) }
+        }
     }
 
     /// After Radian lays out a tab's row.
