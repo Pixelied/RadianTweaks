@@ -72,7 +72,7 @@ build/page-answer-test: tests/page-answer.swift src/dylib/Patches/AskPage/PageAn
 	@mkdir -p build
 	swiftc -target $(TARGET) -parse-as-library -o $@ $^
 
-build/find-bar-test: tests/find-bar.swift tests/find-page.m src/dylib/StdPatch/Tabs.swift $(wildcard src/dylib/Patches/AskPage/*.swift) src/dylib/Patches/AskPage/AskPage.h
+build/find-bar-test: tests/find-bar.swift tests/find-page.m src/dylib/StdPatch/Tabs.swift src/dylib/StdPatch/Motion.swift $(wildcard src/dylib/Patches/AskPage/*.swift) src/dylib/Patches/AskPage/AskPage.h
 	@mkdir -p build
 	clang $(CFLAGS) -c tests/find-page.m -o build/find-page.o
 	swiftc -target $(TARGET) -parse-as-library -import-objc-header $(filter %.h,$^) -o $@ $(filter %.swift,$^) build/find-page.o

@@ -179,6 +179,11 @@ enum PageAnswer {
         }
     }
 
+    static func warmUp() {
+        guard case .available = SystemLanguageModel.default.availability else { return }
+        LanguageModelSession(instructions: instructions).prewarm()
+    }
+
     static func answer(question: String, text: String) async throws -> (answer: String, source: String?) {
         try Task.checkCancellation()
         let trimmedQuestion = question.trimmingCharacters(in: .whitespacesAndNewlines)

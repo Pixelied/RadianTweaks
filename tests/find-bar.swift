@@ -76,13 +76,13 @@ private class Bar: NSView {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         assert(bar.previous.isHidden && bar.next.isHidden)
         let ask = bar.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Ask" }!
-        assert(ask.image == nil && ask.frame.maxX == bar.next.frame.maxX)
+        assert(ask.frame.maxX == bar.next.frame.maxX)
         assert(bar.field.frame.width > 215 && bar.field.frame.maxX + 8 == ask.frame.minX)
         assert(bar.countPill.opacity == 0 && bar.countText.opacity == 0)
         bar.field.frame.size.width = 118
         AskPage.observe(bar)
         assert(bar.field.frame.maxX + 8 == ask.frame.minX)
-        assert(!ask.isBordered && ask.bezelColor == nil)
+        assert(!ask.isBordered)
         precondition(ask.target?.responds(to: ask.action!) == true, "Ask must target an instance method")
         precondition(NSStringFromSelector(ask.action!) == "askClicked:")
         // FindField sends its edit notification before Radian commits the new
@@ -112,24 +112,20 @@ private class Bar: NSView {
         print("✓ Reused a final zero across typing and backspacing without restoring the count")
         if CommandLine.arguments.contains("--live"), SystemLanguageModel.default.isAvailable {
             ask.performClick(nil)
-            let panel = window.contentView!.subviews.compactMap { $0 as? NSGlassEffectView }.first!
-            let scroll = panel.contentView!.subviews.compactMap { $0 as? NSScrollView }.first!
-            let views = scroll.documentView!.subviews
-            let jump = views.compactMap { $0 as? NSButton }.first!
+            let card = window.contentView!.subviews.compactMap { $0 as? AnswerCard }.first!
             let deadline = Date(timeIntervalSinceNow: 30)
-            while jump.isHidden && Date() < deadline {
+            var source: String?
+            while source == nil && Date() < deadline {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+                if case .answer(_, let found) = card.state.content { source = found }
             }
-            assert(!jump.isHidden && panel.frame.width == bar.frame.width && panel.frame.maxY < bar.frame.minY)
-            let quote = views.compactMap { $0 as? NSTextField }.first { $0.identifier?.rawValue == "find-quote" }!
-            let rule = views.compactMap { $0 as? NSBox }.first!
-            assert(!quote.stringValue.isEmpty && "The festival is held in Oaxaca, Mexico.".contains(quote.stringValue))
-            assert(!rule.isHidden && rule.frame.maxX < quote.frame.minX && quote.frame.maxY < jump.frame.minY)
-            jump.performClick(nil)
+            assert(source.map { !$0.isEmpty && "The festival is held in Oaxaca, Mexico.".contains($0) } == true)
+            assert(card.state.isShown && card.frame.width == bar.frame.width && card.frame.maxY < bar.frame.minY)
+            card.showSource()
             assert(tab._session.container.identifier?.rawValue == "jumped")
             assert(AskPage.submit(bar, field: bar.field))
             assert(edit(prefix + " Today?"))
-            assert(panel.superview == nil && ask.superview === bar)
+            assert(card.superview == nil && ask.superview === bar)
             print("✓ Live Ask click, source action, Return and edit cancellation")
         }
         assert(!edit("Where"))
@@ -138,7 +134,7 @@ private class Bar: NSView {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         assert(!bar.previous.isHidden && !bar.next.isHidden)
         assert(bar.field.frame.width == 118 && bar.countPill.opacity == 1 && bar.countText.opacity == 1)
-        assert(!window.contentView!.subviews.contains { $0 is NSGlassEffectView })
+        assert(!window.contentView!.subviews.contains { $0 is AnswerCard })
         assert(!edit("Where else"))
         tab._findResult = Result(identifier: tab._nextFindIdentifier - 1, isFinal: false)
         assert(!edit("Where else?"))
@@ -147,6 +143,8 @@ private class Bar: NSView {
         tab._findResult = Result(identifier: tab._nextFindIdentifier - 1)
         assert(!edit("What else? more"))
         AskPage.stop()
+        assert(AskPage.content(answer: "14 euros", source: "Tickets cost 14 euros.") == .answer("14 euros", source: "Tickets cost 14 euros."))
+        assert(AskPage.content(answer: "tickets cost 14 euros", source: "Tickets cost 14 euros.") == .answer("", source: "Tickets cost 14 euros."))
         print("✓ Find only offers Ask for a current, final zero and restores navigation")
     }
 }

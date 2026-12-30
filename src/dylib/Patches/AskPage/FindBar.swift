@@ -1,5 +1,6 @@
 import AppKit
 import FoundationModels
+import SwiftUI
 
 /// Snapshot the tab owned by this particular find bar, including the document
 /// generation so a reload of the same URL also cancels a pending answer.
@@ -33,67 +34,131 @@ struct FindRequest: Equatable {
     }
 }
 
-/// Draw inside the existing glass, preserving NSButton keyboard and accessibility behavior.
-private final class FindAction: NSButton {
-    private var tracking: NSTrackingArea?
-    private var hovering = false { didSet { needsDisplay = true } }
-    private weak var field: NSTextField?
+/// Comes and goes like the buttons Radian has here: a fade, and a little growth from the middle.
+private func show(_ view: NSView, _ shows: Bool, then done: @escaping () -> Void = {}) {
+    guard let layer = view.layer, view.window?.isVisible == true, !view.isHiddenOrHasHiddenAncestor else {
+        view.alphaValue = shows ? 1 : 0
+        return done()
+    }
+    let now = layer.animation(forKey: "RTFade") == nil ? nil : layer.presentation()
+    let x = (0.5 - layer.anchorPoint.x) * layer.bounds.width, y = (0.5 - layer.anchorPoint.y) * layer.bounds.height
+    let small = CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), 0.8, 0.8, 1), -x, -y, 0)
+    CATransaction.begin()
+    CATransaction.setCompletionBlock(done)
+    func animate(_ path: String, _ key: String, from: Any, to: Any) {
+        let animation = shows ? CASpringAnimation(perceptualDuration: Motion.spring.response, bounce: 0.14) : CABasicAnimation()
+        animation.keyPath = path
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = (animation as? CASpringAnimation)?.settlingDuration ?? 0.12
+        if !shows { animation.timingFunction = CAMediaTimingFunction(name: .easeOut) }
+        layer.add(animation, forKey: key)
+    }
+    animate("opacity", "RTFade", from: now?.opacity ?? (shows ? 0 : layer.opacity), to: shows ? 1 : 0)
+    if !Motion.isReduced { animate("transform", "RTMove", from: now?.transform ?? (shows ? small : CATransform3DIdentity), to: shows ? CATransform3DIdentity : small) }
+    view.alphaValue = shows ? 1 : 0
+    CATransaction.commit()
+}
 
-    func configure(field: NSTextField, symbol: String? = nil) {
-        self.field = field
+/// A button like Radian's own in the find bar, with a word instead of an icon.
+private final class AskButton: NSButton {
+    private let capsule = CALayer(), label = NSTextField(labelWithString: "Ask")
+    private var isPointed = false { didSet { shade() } }
+    private var isPressed = false { didSet { shade(); press() } }
+    private var tracking: NSTrackingArea?
+    private var ink = NSColor.labelColor
+
+    init() {
+        super.init(frame: .zero)
+        title = "Ask"
         isBordered = false
         focusRingType = .none
-        font = field.font ?? .systemFont(ofSize: 13)
-        if let symbol {
-            image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
-            imagePosition = .imageLeading
-        }
+        wantsLayer = true
+        capsule.cornerCurve = .continuous
+        layer?.addSublayer(capsule)
+        label.setAccessibilityElement(false)
+        addSubview(label)
         setAccessibilityLabel(title)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// The find bar goes by the page's colors, not the window's.
+    func match(_ field: NSTextField) {
+        let color = field.textColor ?? .labelColor
+        if label.font != field.font { label.font = field.font ?? .systemFont(ofSize: 13) }
+        guard ink != color || label.textColor != color else { return }
+        ink = color
+        label.textColor = color
+        shade()
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = window?.isVisible == true ? 0.2 : 0
+                label.animator().alphaValue = isEnabled ? 1 : 0.35
+            }
+            shade()
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {}
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        capsule.frame = bounds
+        capsule.cornerRadius = bounds.height / 2
+        CATransaction.commit()
+        let size = label.fittingSize
+        label.frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)
         tracking = area
-        if let window { hovering = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+        if let window { isPointed = window.isKeyWindow && bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let ink = field?.textColor ?? .labelColor
-        // Match ShellToolbarButton's hover capsule and press/disabled opacity.
-        let active = (hovering || isHighlighted) && isEnabled
-        if image == nil || active {
-            ink.withAlphaComponent(active ? 0.09 : 0.05).setFill()
-            let radius = bounds.height / 2
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        }
-        let opacity: CGFloat = !isEnabled ? 0.35 : isHighlighted ? 0.8 : 1
-        let color = ink.withAlphaComponent(0.85 * opacity)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font ?? .systemFont(ofSize: 13), .foregroundColor: color]
-        let size = title.size(withAttributes: attributes)
-        let image = bounds.width >= 56 ? self.image : nil
-        let icon = image?.size ?? .zero
-        let gap: CGFloat = image == nil ? 0 : 4
-        let x = (bounds.width - size.width - icon.width - gap) / 2
-        if let image {
-            let rect = NSRect(x: x, y: (bounds.height - icon.height) / 2, width: icon.width, height: icon.height)
-            let symbol = image.withSymbolConfiguration(.init(hierarchicalColor: ink))
-            symbol?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.55 * opacity,
-                         respectFlipped: true, hints: nil)
-        }
-        title.draw(at: NSPoint(x: x + icon.width + gap, y: (bounds.height - size.height) / 2), withAttributes: attributes)
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func mouseEntered(with event: NSEvent) { isPointed = true }
+    override func mouseExited(with event: NSEvent) { isPointed = false }
+    override func mouseDown(with event: NSEvent) {
+        isPressed = isEnabled
+        super.mouseDown(with: event)  // until it's let go
+        isPressed = false
     }
-}
 
-private final class PassageView: NSView {
-    override var isFlipped: Bool { true }
+    private func shade() {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.12)
+        var color: CGColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            color = ink.withAlphaComponent(!isEnabled ? 0.05 : isPressed ? 0.16 : isPointed ? 0.1 : 0.06).cgColor
+        }
+        capsule.backgroundColor = color
+        CATransaction.commit()
+    }
+
+    private func press() {
+        guard let layer, !Motion.isReduced else { return }
+        let x = (0.5 - layer.anchorPoint.x) * bounds.width, y = (0.5 - layer.anchorPoint.y) * bounds.height
+        let small = CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), 0.94, 0.94, 1), -x, -y, 0)
+        let spring = CASpringAnimation(perceptualDuration: 0.25, bounce: 0.3)
+        spring.keyPath = "transform"
+        spring.fromValue = layer.presentation()?.transform ?? layer.transform
+        spring.toValue = isPressed ? small : CATransform3DIdentity
+        spring.duration = spring.settlingDuration
+        spring.fillMode = .forwards
+        spring.isRemovedOnCompletion = !isPressed
+        layer.add(spring, forKey: "RTMove")
+    }
 }
 
 @MainActor @objc(RTAskPage) final class AskPage: NSObject {
@@ -117,20 +182,17 @@ private final class PassageView: NSView {
     private var request: FindRequest?
     private var work: Task<Void, Never>?
     private var source: String?
-    private let ask = FindAction(title: "Ask", target: nil, action: #selector(askClicked(_:)))
-    private let panel = NSGlassEffectView()
-    private let scroll = NSScrollView()
-    private let passage = PassageView()
-    private let quote = NSTextField(wrappingLabelWithString: "")
-    private let rule = NSBox()
-    private let answer = NSTextField(wrappingLabelWithString: "")
-    private let jump = FindAction(title: "Show on Page", target: nil, action: #selector(showSource(_:)))
+    private let ask = AskButton()
+    /// Whether Ask is in place of the arrows. It can still be on its way out when it isn't.
+    private var isOffered = false
+    private var isWarm = false
+    private lazy var card = AnswerCard { [weak self] in self?.showSource() }
 
     @objc static func observe(_ bar: NSView) {
         guard bar.window != nil, !bar.isHiddenOrHasHiddenAncestor else { return }
         if let controller = bars.object(forKey: bar) {
             // Radian lays out its count and editor again on every search update.
-            if controller.ask.superview != nil {
+            if controller.isOffered, !controller.leave() {
                 let value = controller.current()
                 controller.adoptCachedResult(value)
                 if value == controller.request { controller.layoutAsk() }
@@ -204,7 +266,7 @@ private final class PassageView: NSView {
     @objc static func submit(_ bar: NSView, field: NSControl) -> Bool {
         guard let controller = bars.object(forKey: bar), controller.field === field else { return false }
         controller.adoptCachedResult(controller.current())
-        guard controller.ask.superview != nil, controller.current() == controller.request,
+        guard controller.isOffered, controller.current() == controller.request,
               controller.request != nil else { return false }
         controller.submit()
         return true
@@ -227,39 +289,11 @@ private final class PassageView: NSView {
         self.next = next
         super.init()
         ask.target = self
-        ask.configure(field: field)
+        ask.action = #selector(askClicked(_:))
+        ask.match(field)
         ask.identifier = NSUserInterfaceItemIdentifier("find-ask")
-        ask.toolTip = "No matches. Ask about this page (Return)"
+        ask.toolTip = "Ask about this page (Return)"
         ask.setAccessibilityHelp(ask.toolTip)
-        if let glass = child(bar, "glass") as? NSGlassEffectView {
-            panel.style = glass.style
-            panel.cornerRadius = glass.cornerRadius
-        } else {
-            panel.cornerRadius = 18
-        }
-        let content = NSView()
-        panel.contentView = content
-        for label in [quote, answer] {
-            label.font = field.font ?? .systemFont(ofSize: 13)
-            label.isSelectable = true
-            label.lineBreakMode = .byWordWrapping
-        }
-        quote.identifier = NSUserInterfaceItemIdentifier("find-quote")
-        quote.setAccessibilityLabel("Page quote")
-        rule.boxType = .custom
-        rule.borderWidth = 0
-        rule.fillColor = .separatorColor
-        rule.cornerRadius = 1
-        rule.setAccessibilityElement(false)
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
-        scroll.documentView = passage
-        content.addSubview(scroll)
-        jump.target = self
-        jump.configure(field: field, symbol: "text.magnifyingglass")
-        jump.identifier = NSUserInterfaceItemIdentifier("find-source")
-        for view in [rule, quote, jump, answer] { passage.addSubview(view) }
     }
 
     private func start() {
@@ -271,7 +305,21 @@ private final class PassageView: NSView {
                 self.refresh()
             }
         }
+        // Closing Find takes the keyboard from the field first. This way the card goes with the bar, not after it.
+        NotificationCenter.default.addObserver(self, selector: #selector(editingEnded), name: NSControl.textDidEndEditingNotification, object: field)
         refresh()
+    }
+
+    @objc private func editingEnded() {
+        DispatchQueue.main.async { [weak self] in _ = self?.leave() }
+    }
+
+    /// Whether Find is closing. The bar fades out as it is, so everything in it stays until it's gone.
+    private func leave() -> Bool {
+        guard let bar, bar.window != nil, !bar.isHiddenOrHasHiddenAncestor else { return false }
+        if let tab = child(bar, "tab"), child(tab, "_findIsVisible") as? Bool == true { return false }
+        cancelAnswer()
+        return true
     }
 
     private func current(input: String? = nil) -> FindRequest? {
@@ -288,6 +336,7 @@ private final class PassageView: NSView {
             if let bar { Self.bars.removeObject(forKey: bar) }
             return
         }
+        if leave() { return }
         let value = current()
         adoptCachedResult(value)
         if value == nil { candidate = nil }
@@ -304,11 +353,7 @@ private final class PassageView: NSView {
         }
         guard value != nil else { return }
         layoutAsk()
-        if panel.superview != nil, panel.appearance !== field?.effectiveAppearance {
-            panel.appearance = field?.effectiveAppearance
-            jump.needsDisplay = true
-        }
-        if panel.superview != nil { position() }
+        if card.state.isShown { place() }
     }
 
     // The zero-count badge and disabled arrows are redundant once Ask
@@ -318,16 +363,31 @@ private final class PassageView: NSView {
               next.superview === parent, field.superview === parent else { return }
         let slot = previous.frame.union(next.frame)
         guard slot.width >= 36 else { return }
-        let width = min(slot.width, ceil(ask.title.size(withAttributes: [.font: ask.font ?? NSFont.systemFont(ofSize: 13)]).width) + 20)
+        ask.match(field)
+        let width = min(slot.width, ceil(ask.title.size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 13)]).width) + 20)
         let frame = NSRect(x: slot.maxX - width, y: slot.minY, width: width, height: slot.height)
-        if ask.superview == nil {
-            previous.isHidden = true
-            next.isHidden = true
-            parent.addSubview(ask)
-        }
         if ask.frame != frame { ask.frame = frame }
+        let isNew = !isOffered
+        if isNew {
+            isOffered = true
+            if ask.superview == nil { parent.addSubview(ask) }
+            ask.layoutSubtreeIfNeeded()
+            show(ask, true)
+            for arrow in [previous, next] {
+                show(arrow, false) { [weak self] in
+                    guard let self, self.isOffered else { return }
+                    arrow.isHidden = true
+                    arrow.alphaValue = 1
+                }
+            }
+        }
+        // Loading the model takes longer than finishing the question. One word is more likely just a search.
+        if !isWarm, field.stringValue.contains(" ") {
+            isWarm = true
+            PageAnswer.warmUp()
+        }
         guard countPill != nil, countText != nil else { return }
-        setCountVisible(false)
+        setCountVisible(false, animated: isNew)
         let available = max(0, frame.minX - field.frame.minX - 8)
         if field.frame.width != expandedWidth { originalWidth = field.frame.width }
         expandedWidth = available
@@ -336,7 +396,7 @@ private final class PassageView: NSView {
         }
     }
 
-    private func setCountVisible(_ visible: Bool) {
+    private func setCountVisible(_ visible: Bool, animated: Bool) {
         // Leave Radian in control of the layers’ hidden state and original tint.
         guard let countPill, let countText else { return }
         if countOpacity == nil { countOpacity = (countPill.opacity, countText.opacity) }
@@ -346,7 +406,9 @@ private final class PassageView: NSView {
         let text = visible ? saved.text : 0
         guard countPill.opacity != pill || countText.opacity != text else { return }
         CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        // Radian sets it again after every key press, which nobody should see.
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.12)
         countPill.opacity = pill
         countText.opacity = text
         CATransaction.commit()
@@ -355,6 +417,7 @@ private final class PassageView: NSView {
     private func reset() {
         timer?.invalidate()
         timer = nil
+        NotificationCenter.default.removeObserver(self)
         clear()
     }
 
@@ -363,10 +426,7 @@ private final class PassageView: NSView {
         work = nil
         ask.isEnabled = true
         source = nil
-        panel.removeFromSuperview()
-        answer.stringValue = ""
-        quote.stringValue = ""
-        jump.toolTip = nil
+        if card.superview != nil { card.hide() }
     }
 
     private func clear() {
@@ -376,10 +436,15 @@ private final class PassageView: NSView {
         missedPrefix = nil
         pendingEdit = nil
         reusedIdentifier = nil
-        if ask.superview != nil {
-            ask.removeFromSuperview()
+        if isOffered {
+            isOffered = false
+            isWarm = false
+            show(ask, false) { [weak self] in
+                guard let self, !self.isOffered else { return }
+                self.ask.removeFromSuperview()
+            }
             if let originalWidth, let field {
-                setCountVisible(true)
+                setCountVisible(true, animated: true)
                 if field.frame.width == expandedWidth {
                     field.setFrameSize(NSSize(width: originalWidth, height: field.frame.height))
                 }
@@ -387,60 +452,32 @@ private final class PassageView: NSView {
             }
             originalWidth = nil
             expandedWidth = nil
-            previous?.isHidden = false
-            next?.isHidden = false
+            for case let arrow? in [previous, next] {
+                arrow.isHidden = false
+                show(arrow, true)
+            }
         }
     }
 
-    private func display(_ message: String, source: String? = nil) {
-        guard let bar, let root = bar.window?.contentView else { return }
-        self.source = source
-        quote.stringValue = source ?? ""
-        quote.isHidden = source == nil
-        rule.isHidden = source == nil
-        quote.textColor = field?.textColor ?? .labelColor
-        quote.alphaValue = 0.82  // a color with alpha would keep the app's appearance, not the page's
+    private func display(_ content: AnswerState.Content) {
+        guard bar != nil else { return }
+        if case .answer(_, let source) = content { self.source = source } else { source = nil }
+        place()
+        card.show(content)
+    }
+
+    private func place() {
+        guard let bar else { return }
+        let appearance = field?.effectiveAppearance ?? bar.effectiveAppearance
+        if card.appearance?.name != appearance.name { card.appearance = appearance }
+        card.place(under: bar)
+    }
+
+    /// The model often answers with the passage itself. Then there's no need to say it twice.
+    static func content(answer: String, source: String?) -> AnswerState.Content {
         let edges = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
-        let repeated = source?.trimmingCharacters(in: edges).caseInsensitiveCompare(message.trimmingCharacters(in: edges)) == .orderedSame
-        answer.stringValue = repeated ? "" : message
-        answer.textColor = field?.textColor ?? .labelColor
-        jump.title = "Show on Page"
-        jump.toolTip = source
-        jump.isHidden = source == nil
-        panel.appearance = field?.effectiveAppearance ?? bar.effectiveAppearance
-        if panel.superview == nil { root.addSubview(panel) }
-        position()
-        passage.scroll(.zero)
-    }
-
-    private func position() {
-        guard let bar, let root = panel.superview else { return }
-        let rect = bar.convert(bar.bounds, to: root)
-        let width = min(rect.width, root.bounds.width - 16)
-        guard width > 40 else { return }
-        let inner = width - 28
-        func labelHeight(_ label: NSTextField, width: CGFloat) -> CGFloat {
-            guard !label.stringValue.isEmpty else { return 0 }
-            let bounds = NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
-            return ceil(label.cell?.cellSize(forBounds: bounds).height ?? 16)
-        }
-
-        var top: CGFloat = 0
-        if !quote.isHidden {
-            let indent: CGFloat = 10
-            let lines = labelHeight(quote, width: inner - indent)
-            quote.frame = NSRect(x: indent, y: 0, width: inner - indent, height: lines)
-            jump.frame = NSRect(x: 4, y: lines + 4, width: min(inner - 4, jump.fittingSize.width + 16), height: 24)
-            rule.frame = NSRect(x: 0, y: 1, width: 2, height: jump.frame.maxY - 2)
-            top = jump.frame.maxY + (answer.stringValue.isEmpty ? 0 : 8)
-        }
-        answer.frame = NSRect(x: 0, y: top, width: inner, height: labelHeight(answer, width: inner))
-        let fullHeight = answer.frame.maxY
-        let height = min(fullHeight + 28, max(44, root.bounds.height * 0.65))
-        let y = root.isFlipped ? rect.maxY + 4 : rect.minY - height - 4
-        panel.frame = NSRect(x: rect.maxX - width, y: y, width: width, height: height)
-        scroll.frame = NSRect(x: 14, y: 14, width: inner, height: height - 28)
-        passage.frame = NSRect(x: 0, y: 0, width: inner, height: fullHeight)
+        let isRepeated = source?.trimmingCharacters(in: edges).caseInsensitiveCompare(answer.trimmingCharacters(in: edges)) == .orderedSame
+        return .answer(isRepeated ? "" : answer, source: source)
     }
 
     // Keep table columns and line breaks intact. Give the model context for
@@ -493,11 +530,11 @@ private final class PassageView: NSView {
         adoptCachedResult(current())
         guard let request, current() == request, work == nil else { return }
         if let failure = PageAnswer.availabilityFailure(for: SystemLanguageModel.default.availability) {
-            display(failure.localizedDescription)
+            display(.problem(failure.localizedDescription))
             return
         }
         ask.isEnabled = false
-        display("Reading this page…")
+        display(.working)
         work = Task { [weak self] in
             defer {
                 if !Task.isCancelled { self?.work = nil; self?.ask.isEnabled = true }
@@ -509,20 +546,19 @@ private final class PassageView: NSView {
                 }
             }
             guard !Task.isCancelled, self?.current() == request else { return }
-            guard let text, !text.isEmpty else { self?.display("Couldn’t read this page."); return }
-            self?.display("Finding an answer…")
+            guard let text, !text.isEmpty else { self?.display(.problem("Couldn’t read this page.")); return }
             do {
                 let result = try await PageAnswer.answer(question: request.query, text: text)
                 guard !Task.isCancelled, self?.current() == request else { return }
-                self?.display(result.answer, source: result.source)
+                self?.display(Self.content(answer: result.answer, source: result.source))
             } catch {
                 guard !Task.isCancelled, self?.current() == request else { return }
-                self?.display((error as? LocalizedError)?.errorDescription ?? "Couldn’t answer this question. Try rephrasing it.")
+                self?.display(.problem((error as? LocalizedError)?.errorDescription ?? "Couldn’t answer this question. Try rephrasing it."))
             }
         }
     }
 
-    @objc private func showSource(_ sender: NSButton) {
+    private func showSource() {
         guard let request, current() == request, let source,
               let data = try? JSONEncoder().encode([request.url.absoluteString, source]),
               let args = String(data: data, encoding: .utf8) else { return }
@@ -534,22 +570,32 @@ private final class PassageView: NSView {
             const frames = [...document.querySelectorAll("iframe")].slice(0, 12)
                 .filter(frame => frame.contentDocument && frame.getClientRects().length);
             const line = text.split(/[\r\n\t]+/).map(s => s.trim()).sort((a,b) => b.length - a.length)[0];
+            // Finding jumps there. Go back, and scroll there instead.
+            const before = scrollY;
+            const glide = () => {
+                const range = getSelection().rangeCount ? getSelection().getRangeAt(0).getBoundingClientRect() : null;
+                if (!range || matchMedia("(prefers-reduced-motion: reduce)").matches || Math.abs(scrollY - before) < 1) return true;
+                const place = scrollY + range.top - (innerHeight - range.height) / 2;
+                scrollTo({top: before, behavior: "instant"});
+                scrollTo({top: place, behavior: "smooth"});
+                return true;
+            };
             for (const quote of new Set([text, line])) {
                 if (!quote) continue;
-                if (window.find(quote, false, false, true)) return true;
+                if (window.find(quote, false, false, true)) return glide();
                 for (const frame of frames) {
                     if (frame.contentWindow.find(quote, false, false, true)) return true;
                 }
             }
             const img = [...document.images].find(el => el.alt.includes(text) && el.getClientRects().length);
             if (!img) return false;
-            img.scrollIntoView({block: "center"});
+            img.scrollIntoView({block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
             return true;
         })(\#(args))
         """#
         RTEvaluateFindPage(request.container, script) { [weak self] found in
             guard let self, self.current() == request, self.source == source else { return }
-            if found as? Bool != true { self.jump.title = "Passage unavailable" }
+            if found as? Bool != true { withAnimation(Motion.animation) { self.card.state.isMissing = true } }
         }
     }
 }
