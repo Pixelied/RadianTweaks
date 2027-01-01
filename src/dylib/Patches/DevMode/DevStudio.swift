@@ -184,6 +184,9 @@ private struct DevReview: View {
         .onChange(of:drawing.marks.map(\.text)) { copied = false }
         .onChange(of:drawing.marks.map(\.id)) { copied = false }
         .onChange(of:drawing.marks.map(\.offset)) { copied = false }
+        .onChange(of:drawing.style.solidHue) { copied = false }
+        .onChange(of:drawing.style.customStart) { copied = false }
+        .onChange(of:drawing.style.customEnd) { copied = false }
         .onChange(of:drawing.style.hue) { copied = false }
         .onChange(of:drawing.style.kind) { copied = false }
         .onChange(of:drawing.style.photo) { copied = false }
@@ -296,13 +299,15 @@ private struct DevReview: View {
                         Button {
                             drawing.style.kind = .gradient
                             drawing.style.hue = hue
+                            drawing.style.customStart = nil
+                            drawing.style.customEnd = nil
                             drawing.framed = true
                         } label: {
                             RoundedRectangle(cornerRadius:9)
                                 .fill(.clear).frame(height:34)
                                 .background(preset.paint).clipShape(RoundedRectangle(cornerRadius:9))
                                 .overlay {
-                                    if drawing.framed && drawing.style.kind == .gradient && drawing.style.hue == hue {
+                                    if drawing.framed && drawing.style.kind == .gradient && drawing.style.isPreset && drawing.style.hue == hue {
                                         Image(systemName:"checkmark").fontWeight(.semibold).foregroundStyle(.white)
                                     }
                                 }

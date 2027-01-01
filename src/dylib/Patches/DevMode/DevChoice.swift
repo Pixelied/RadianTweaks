@@ -20,7 +20,7 @@ final class DevChoice: NSView {
         override func mouseDragged(with event:NSEvent) { (superview as? DevChoice)?.move(event) }
         override func mouseUp(with event:NSEvent) { (superview as? DevChoice)?.end(event) }
     }
-    private let highlight = NSView()
+    private var radius: CGFloat { equalWidths ? 8 : DevStrip.radius }
     private let glass = NSGlassEffectView()
     private let equalWidths:Bool
     private var grab:CGFloat?
@@ -36,13 +36,10 @@ final class DevChoice: NSView {
         self.changed = changed
         super.init(frame:.zero)
         wantsLayer = true
-        highlight.wantsLayer = true
-        highlight.layer?.cornerRadius = equalWidths ? 8 : DevStrip.radius
-        highlight.layer?.cornerCurve = .continuous
-        addSubview(highlight)
+        // One continuous glass surface, at rest and throughout a drag.
         glass.style = .regular
-        glass.cornerRadius = DevStrip.side/2 + 2
-        glass.alphaValue = 0
+        glass.cornerRadius = radius
+        glass.effectIsInteractive = DevMotion.enabled
         glass.setAccessibilityElement(false)
         addSubview(glass)
         for (i,name) in names.enumerated() {
@@ -85,7 +82,7 @@ final class DevChoice: NSView {
             }
             x = next
         }
-        if grab == nil, buttons.indices.contains(current) { highlight.frame = buttons[current].frame }
+        if grab == nil, buttons.indices.contains(current) { glass.frame = buttons[current].frame }
     }
     override func hitTest(_ point:NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
@@ -106,13 +103,12 @@ final class DevChoice: NSView {
         grab = point.x-button.frame.midX
         preview = button.tag
         tint(button.tag)
-        glass.frame = button.frame
+        glass.effectIsInteractive = DevMotion.enabled
         let lifted = button.frame.insetBy(dx:-2,dy:-2)
+        glass.cornerRadius = radius + 2
         NSAnimationContext.runAnimationGroup {
             $0.duration = DevMotion.enabled ? 0.11 : 0
             $0.timingFunction = CAMediaTimingFunction(name:.easeOut)
-            highlight.animator().alphaValue = 0
-            glass.animator().alphaValue = 1
             glass.animator().frame = lifted
         }
     }
@@ -148,14 +144,11 @@ final class DevChoice: NSView {
         let index = destination ?? current
         tint(index)
         let target = buttons[index].frame
-        highlight.frame = glass.frame.insetBy(dx:2,dy:2)
+        glass.cornerRadius = radius
         NSAnimationContext.runAnimationGroup {
             $0.duration = DevMotion.enabled ? 0.15 : 0
             $0.timingFunction = CAMediaTimingFunction(name:.easeOut)
             glass.animator().frame = target
-            glass.animator().alphaValue = 0
-            highlight.animator().frame = target
-            highlight.animator().alphaValue = 1
         }
     }
     @objc private func cancelTracking(_ note:Notification) { finish() }
@@ -171,24 +164,12 @@ final class DevChoice: NSView {
             NotificationCenter.default.addObserver(self,selector:#selector(cancelTracking(_:)),name:NSWindow.didResignKeyNotification,object:newWindow)
         }
     }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateHighlight()
-    }
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateHighlight()
-    }
-    private func updateHighlight() {
-        let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        highlight.layer?.backgroundColor = (dark ? NSColor.white : .black).withAlphaComponent(dark ? 0.17 : 0.09).cgColor
-    }
     @objc private func choose(_ sender:NSButton) { changed(sender.tag) }
     // Opening Photo may run a modal picker and then leave the value unchanged.
     func restoreSelection() {
         guard grab == nil else { return }
         tint(current)
-        highlight.frame = buttons[current].frame
+        glass.frame = buttons[current].frame
     }
     func select(_ index:Int) {
         guard current != index, buttons.indices.contains(index) else { return }
@@ -204,8 +185,8 @@ final class DevChoice: NSView {
             NSAnimationContext.runAnimationGroup {
                 $0.duration = 0.16
                 $0.timingFunction = CAMediaTimingFunction(name:.easeOut)
-                highlight.animator().frame = rect
+                glass.animator().frame = rect
             }
-        } else { highlight.frame = rect }
+        } else { glass.frame = rect }
     }
 }

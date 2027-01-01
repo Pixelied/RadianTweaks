@@ -20,9 +20,14 @@ import AppKit
         layer?.cornerCurve = .continuous
         icon.image = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: nil)
         icon.symbolConfiguration = .init(pointSize: 13, weight: .medium)
-        icon.contentTintColor = .secondaryLabelColor
+        // Site controls use the same 60% foreground for the glyph and title.
+        let ink = NSColor(name:nil) { appearance in
+            let dark = appearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
+            return (dark ? NSColor.white : .black).withAlphaComponent(0.60)
+        }
+        icon.contentTintColor = ink
         title.font = .systemFont(ofSize: 13)
-        title.textColor = .labelColor
+        title.textColor = ink
         toggle.setAccessibilityLabel("Dev Mode")
         toggle.target = self
         toggle.action = #selector(change)

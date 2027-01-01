@@ -5,6 +5,22 @@ struct DevBackdrop {
     enum Kind: String, CaseIterable { case gradient = "Gradient", solid = "Solid", image = "Photo" }
     var kind = Kind.gradient
     var hue = 0.61
+    var solidHue = 0.61
+    var customStart: DevTone?
+    var customEnd: DevTone?
+    var start: DevTone {
+        get { customStart ?? DevTone(hue:hue,saturation:0.30,brightness:1) }
+        set { customStart = newValue }
+    }
+    var end: DevTone {
+        get { customEnd ?? DevTone(hue:(hue+0.115).truncatingRemainder(dividingBy:1),saturation:0.76,brightness:0.61) }
+        set { customEnd = newValue }
+    }
+    var isPreset: Bool { customStart == nil && customEnd == nil }
+    var gradientColors: [Color] {
+        // Preserve the original three-stop presets until an endpoint is edited.
+        isPreset ? [start.color,Color(hue:hue,saturation:0.72,brightness:0.94),end.color] : [start.color,end.color]
+    }
     var photo: NSImage?
     var inset = 0.075
     var radius = 16.0
@@ -14,11 +30,9 @@ struct DevBackdrop {
         switch kind {
         case .image:
             if let photo { Image(nsImage: photo).resizable().scaledToFill() }
-        case .solid: Color(hue: hue, saturation: 0.32, brightness: 0.98)
+        case .solid: Color(hue: solidHue, saturation: 0.32, brightness: 0.98)
         case .gradient:
-            LinearGradient(colors: [Color(hue: hue, saturation: 0.30, brightness: 1),
-                                    Color(hue: hue, saturation: 0.72, brightness: 0.94),
-                                    Color(hue: (hue+0.115).truncatingRemainder(dividingBy: 1), saturation: 0.76, brightness: 0.61)],
+            LinearGradient(colors:gradientColors,
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
@@ -75,7 +89,132 @@ struct DevOptions<Value: RawRepresentable & Equatable>: View where Value.RawValu
     }
 }
 
+/// Keep the hue when a color is temporarily grey or black.
+struct DevTone: Equatable {
+    var hue: Double
+    var saturation: Double
+    var brightness: Double
+    var color: Color { Color(hue:hue, saturation:saturation, brightness:brightness) }
+
+    var hex: String {
+        let rgb = NSColor(color).usingColorSpace(.sRGB) ?? .black
+        return String(format:"#%02X%02X%02X", Int((rgb.redComponent*255).rounded()),
+                      Int((rgb.greenComponent*255).rounded()), Int((rgb.blueComponent*255).rounded()))
+    }
+    mutating func apply(_ text: String) {
+        var input = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        if input.first == "#" { input.removeFirst() }
+        guard input.count == 6, input.allSatisfy(\.isHexDigit), let value = Int(input,radix:16) else { return }
+        let rgb = NSColor(srgbRed:Double(value>>16)/255, green:Double((value>>8)&255)/255, blue:Double(value&255)/255, alpha:1)
+        if rgb.saturationComponent > 0 { hue = rgb.hueComponent }
+        saturation = rgb.saturationComponent
+        brightness = rgb.brightnessComponent
+    }
+}
+
+private struct DevHueRail: View {
+    @Binding var hue: Double
+    @GestureState private var dragging = false
+    @DevState private var grabOffset: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        GeometryReader { geometry in
+            let span = max(1,geometry.size.width - 26)
+            let lifted = dragging && !reduced
+            let knob = RoundedRectangle(cornerRadius:8,style:.continuous)
+            ZStack(alignment:.leading) {
+                Capsule().fill(LinearGradient(colors:(0...24).map {
+                    Color(hue:Double($0)/24,saturation:0.68,brightness:0.98)
+                },startPoint:.leading,endPoint:.trailing))
+                .frame(height:lifted ? 19 : 15)
+                .overlay(Capsule().strokeBorder(.black.opacity(0.08),lineWidth:0.5))
+                .padding(.horizontal,3)
+                .animation(reduced ? nil : .easeOut(duration:0.14),value:dragging)
+                knob.fill(Color(hue:hue,saturation:0.74,brightness:0.96))
+                    .frame(width:26,height:21)
+                    .overlay(knob.strokeBorder(.white,lineWidth:2.5))
+                    .shadow(color:.black.opacity(0.24),radius:lifted ? 3 : 1.5,y:1)
+                    .scaleEffect(lifted ? 1.13 : 1)
+                    .animation(reduced ? nil : .easeOut(duration:0.14),value:dragging)
+                    .offset(x:hue*span)
+            }
+            .frame(height:26).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:0)
+                .updating($dragging) { _, state, _ in state = true }
+                .onChanged { drag in
+                    if grabOffset == nil {
+                        let distance = drag.startLocation.x - (13 + hue * span)
+                        grabOffset = abs(distance) <= 13 ? distance : 0
+                    }
+                    hue = min(1,max(0,(drag.location.x-13-(grabOffset ?? 0))/span))
+                })
+            .onChange(of:dragging) { if !dragging { grabOffset = nil } }
+        }.frame(height:26)
+        .accessibilityElement().accessibilityLabel("Hue")
+        .accessibilityValue(String(Int((hue*360).rounded()))+"°")
+        .accessibilityAdjustableAction { direction in
+            hue = min(1,max(0,hue+(direction == .increment ? 1 : -1)/36))
+        }
+    }
+}
+
+private struct DevStop: View {
+    @Binding var tone: DevTone
+    let name: String
+    let active: Bool
+    let select: () -> Void
+    @DevState private var editing = false
+    @DevState private var hex = ""
+    var body: some View {
+        Button {
+            if active { hex = tone.hex; editing = true }
+            else { select() }
+        } label: {
+            RoundedRectangle(cornerRadius:6).fill(tone.color)
+                .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(.primary.opacity(0.15),lineWidth:0.5))
+                .frame(width:19,height:19).padding(2)
+                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(active ? Color.accentColor : .clear,lineWidth:1.5))
+                .frame(width:25,height:26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name).accessibilityValue(tone.hex)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(active ? "Edit "+name.lowercased()+" brightness, saturation or hex" : "Select "+name.lowercased()+" for the hue slider")
+        .popover(isPresented:$editing) {
+            VStack(alignment:.leading,spacing:10) {
+                HStack {
+                    Text(name).fontWeight(.medium)
+                    Spacer()
+                    TextField("Hex",text:$hex).monospaced().textFieldStyle(.plain)
+                        .frame(width:72).padding(.vertical,4).padding(.horizontal,6)
+                        .background(.primary.opacity(0.07),in:RoundedRectangle(cornerRadius:7))
+                        .onSubmit {
+                            if hex != tone.hex { tone.apply(hex) }
+                            hex = tone.hex
+                        }
+                }
+                DevHueRail(hue:$tone.hue)
+                Grid(horizontalSpacing:10,verticalSpacing:9) {
+                    GridRow {
+                        Text("Saturation").gridColumnAlignment(.leading)
+                        Slider(value:$tone.saturation).accessibilityLabel("Saturation")
+                    }
+                    GridRow {
+                        Text("Brightness")
+                        Slider(value:$tone.brightness).accessibilityLabel("Brightness")
+                    }
+                }.controlSize(.small)
+            }
+            .onChange(of:tone) { hex = tone.hex }
+            .onDisappear { if hex != tone.hex { tone.apply(hex) } }
+            .padding(14).frame(width:230)
+            .background(Color(nsColor:.windowBackgroundColor).opacity(0.75))
+        }
+    }
+}
+
 struct DevBackdropControls: View {
+    @DevState private var editingEnd = false
     @Binding var style: DevBackdrop
     private var kind:Binding<DevBackdrop.Kind> {
         Binding(get:{style.kind},set:{ value in
@@ -95,85 +234,29 @@ struct DevBackdropControls: View {
                     if let photo = DevBackdrop.chooseImage() { style.photo = photo }
                 }.buttonStyle(.link).frame(height:26)
             } else {
-                GeometryReader { g in
-                    let span = max(1,g.size.width-22)
-                    let hue = Color(hue:style.hue,saturation:0.74,brightness:0.96)
-                    ZStack(alignment:.leading) {
-                        Capsule().fill(LinearGradient(colors:(0...24).map {
-                            Color(hue:Double($0)/24,saturation:0.34,brightness:0.90)
-                        },startPoint:.leading,endPoint:.trailing))
-                        .frame(height:10)
-                        .overlay(Capsule().strokeBorder(.black.opacity(0.08),lineWidth:0.5))
-                        .padding(.horizontal,3.5)
-                        Circle().fill(hue).frame(width:22,height:22)
-                            .overlay(Circle().strokeBorder(.white,lineWidth:3))
-                            .shadow(color:.black.opacity(0.28),radius:2,y:1)
-                            .offset(x:style.hue*span)
+                HStack(spacing:6) {
+                    if style.kind == .gradient {
+                        DevStop(tone:$style.start,name:"Start color",active:!editingEnd) { editingEnd = false }
+                        DevStop(tone:$style.end,name:"End color",active:editingEnd) { editingEnd = true }
+                        DevHueRail(hue:editingEnd ? $style.end.hue : $style.start.hue)
+                    } else {
+                        DevHueRail(hue:$style.solidHue)
                     }
-                    .frame(height:26).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance:0).onChanged {
-                        style.hue = min(1,max(0,($0.location.x-11)/span))
-                    })
-                }.frame(height:26)
-                    .accessibilityElement()
-                    .accessibilityLabel("Hue")
-                    .accessibilityValue(String(Int(style.hue*360))+"°")
-                    .accessibilityAdjustableAction { direction in
-                        style.hue = min(1,max(0,style.hue+(direction == .increment ? 1 : -1)/36.0))
-                    }
+                }
             }
         }
-        VStack(spacing:3) {
+        Grid(horizontalSpacing:10,verticalSpacing:9) {
             adjust("Padding", $style.inset, 0.03...0.24, String(Int((style.inset*100).rounded()))+"%")
             adjust("Corners", $style.radius, 0...36, String(Int(style.radius.rounded())))
             adjust("Shadow", $style.shadow, 0...0.6, String(Int((style.shadow*100).rounded()))+"%")
-        }.font(.system(size:12))
+        }.controlSize(.small)
     }
     private func adjust(_ name:String, _ value:Binding<Double>, _ range:ClosedRange<Double>, _ label:String) -> some View {
-        // Both rails and value origins stay fixed as the number of digits changes.
-        HStack(spacing:8) {
-            Text(name).foregroundStyle(.secondary).frame(width:47,alignment:.leading)
-            DevParameter(value:value,range:range,name:name,display:label)
+        GridRow {
+            Text(name).foregroundStyle(.secondary).gridColumnAlignment(.leading)
+            Slider(value:value,in:range).accessibilityLabel(name)
             Text(label).monospacedDigit().frame(width:27,alignment:.leading)
-        }.frame(height:22)
-    }
-}
-
-/// Fixed-size thumb with a larger pointer target and the same keyboard and
-/// accessibility increments as the values printed beside it.
-private struct DevParameter: View {
-    @Binding var value:Double
-    let range:ClosedRange<Double>
-    let name:String
-    let display:String
-    @FocusState private var focused:Bool
-    private var span:Double { range.upperBound - range.lowerBound }
-    private func step(_ direction:Double) {
-        let unit = span > 1 ? 1.0 : 0.01
-        value = min(range.upperBound,max(range.lowerBound,((value/unit).rounded()+direction)*unit))
-    }
-    var body:some View {
-        GeometryReader { geo in
-            let travel = max(1,geo.size.width-14)
-            let x = travel * min(1,max(0,(value-range.lowerBound)/span))
-            ZStack(alignment:.leading) {
-                Capsule().fill(.primary.opacity(0.14)).frame(height:4)
-                Capsule().fill(Color.accentColor).frame(width:x+7,height:4)
-                Circle().fill(.white)
-                    .overlay(Circle().strokeBorder(focused ? Color.accentColor.opacity(0.55) : .black.opacity(0.14),lineWidth:focused ? 1 : 0.5))
-                    .shadow(color:.black.opacity(0.24),radius:1.5,y:1)
-                    .frame(width:14,height:14).offset(x:x)
-            }.frame(height:22).contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance:0).onChanged { event in
-                focused = true
-                value = range.lowerBound + span*min(1,max(0,(event.location.x-7)/travel))
-            })
-        }.frame(height:22)
-        .focusable().focusEffectDisabled().focused($focused)
-        .onKeyPress(.leftArrow) { step(-1); return .handled }
-        .onKeyPress(.rightArrow) { step(1); return .handled }
-        .accessibilityElement().accessibilityLabel(name).accessibilityValue(display)
-        .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
+        }
     }
 }
 
@@ -213,15 +296,12 @@ struct DevPortrait: View {
                     }.padding(10)
                 } else if failed { Text("Preview unavailable") }
                 else { ProgressView().controlSize(.small) }
-            }.frame(height:162)
-                // The system popover has a 22 pt radius and a 14 pt content inset.
-                .background(.primary.opacity(0.09),in:RoundedRectangle(cornerRadius:8))
-                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.primary.opacity(0.09),lineWidth:0.5))
+            }.frame(height:162).background(.primary.opacity(0.04),in:RoundedRectangle(cornerRadius:18))
             DevBackdropControls(style: $style)
             Button { capture(style) } label: {
-                Label("Start capture", systemImage:"camera").frame(maxWidth:.infinity)
+                Label("Select what to capture", systemImage:"camera").frame(maxWidth:.infinity)
             }.controlSize(.large).buttonStyle(.glassProminent).keyboardShortcut(.defaultAction)
-        }.padding(14).frame(width: 308).background(Color(nsColor:.windowBackgroundColor).opacity(0.86))
+        }.padding(14).frame(width: 308).background(Color(nsColor:.windowBackgroundColor).opacity(0.67))
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: style.kind)
             .onAppear {
                 page.request("Page.captureScreenshot", params:["format":"png","fromSurface":true]) { data in
