@@ -5,16 +5,16 @@ struct DevBackdrop {
     enum Kind: String, CaseIterable { case gradient = "Gradient", solid = "Solid", image = "Photo" }
     var kind = Kind.gradient
     var hue = 0.61
-    var solidHue = 0.61
+    var solid = DevTone(hue:0.61, saturation:0.32, brightness:0.98)
     var customStart: DevTone?
     var customEnd: DevTone?
     var start: DevTone {
         get { customStart ?? DevTone(hue:hue,saturation:0.30,brightness:1) }
-        set { customStart = newValue }
+        set { if newValue != start { customStart = newValue } }
     }
     var end: DevTone {
         get { customEnd ?? DevTone(hue:(hue+0.115).truncatingRemainder(dividingBy:1),saturation:0.76,brightness:0.61) }
-        set { customEnd = newValue }
+        set { if newValue != end { customEnd = newValue } }
     }
     var isPreset: Bool { customStart == nil && customEnd == nil }
     var gradientColors: [Color] {
@@ -30,7 +30,7 @@ struct DevBackdrop {
         switch kind {
         case .image:
             if let photo { Image(nsImage: photo).resizable().scaledToFill() }
-        case .solid: Color(hue: solidHue, saturation: 0.32, brightness: 0.98)
+        case .solid: solid.color
         case .gradient:
             LinearGradient(colors:gradientColors,
                            startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -101,25 +101,34 @@ struct DevTone: Equatable {
         return String(format:"#%02X%02X%02X", Int((rgb.redComponent*255).rounded()),
                       Int((rgb.greenComponent*255).rounded()), Int((rgb.blueComponent*255).rounded()))
     }
-    mutating func apply(_ text: String) {
+    var light: Bool {
+        let rgb = NSColor(color).usingColorSpace(.sRGB) ?? .black
+        return 0.213 * rgb.redComponent + 0.715 * rgb.greenComponent + 0.072 * rgb.blueComponent > 0.57
+    }
+    func replacingHex(_ text: String) -> Self? {
         var input = text.trimmingCharacters(in:.whitespacesAndNewlines)
         if input.first == "#" { input.removeFirst() }
-        guard input.count == 6, input.allSatisfy(\.isHexDigit), let value = Int(input,radix:16) else { return }
+        if input.count == 3 { input = input.map { String(repeating:String($0),count:2) }.joined() }
+        guard input.count == 6, input.allSatisfy(\.isHexDigit), let value = Int(input,radix:16) else { return nil }
         let rgb = NSColor(srgbRed:Double(value>>16)/255, green:Double((value>>8)&255)/255, blue:Double(value&255)/255, alpha:1)
-        if rgb.saturationComponent > 0 { hue = rgb.hueComponent }
-        saturation = rgb.saturationComponent
-        brightness = rgb.brightnessComponent
+        return Self(hue:rgb.saturationComponent > 0 ? rgb.hueComponent : hue,
+                    saturation:rgb.saturationComponent,brightness:rgb.brightnessComponent)
     }
 }
 
 private struct DevHueRail: View {
-    @Binding var hue: Double
+    @Binding var tone: DevTone
+    @FocusState private var focused: Bool
+    private func step(_ amount: Double) {
+        tone.hue = min(1,max(0,tone.hue + amount/360))
+    }
     @GestureState private var dragging = false
-    @DevState private var grabOffset: CGFloat?
+    @GestureState private var grabOffset: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         GeometryReader { geometry in
             let span = max(1,geometry.size.width - 26)
+            let hue = tone.hue
             let lifted = dragging && !reduced
             let knob = RoundedRectangle(cornerRadius:8,style:.continuous)
             ZStack(alignment:.leading) {
@@ -130,31 +139,119 @@ private struct DevHueRail: View {
                 .overlay(Capsule().strokeBorder(.black.opacity(0.08),lineWidth:0.5))
                 .padding(.horizontal,3)
                 .animation(reduced ? nil : .easeOut(duration:0.14),value:dragging)
-                knob.fill(Color(hue:hue,saturation:0.74,brightness:0.96))
+                knob.fill(tone.color)
                     .frame(width:26,height:21)
                     .overlay(knob.strokeBorder(.white,lineWidth:2.5))
+                    .overlay(knob.strokeBorder(.black.opacity(0.10),lineWidth:0.5))
                     .shadow(color:.black.opacity(0.24),radius:lifted ? 3 : 1.5,y:1)
                     .scaleEffect(lifted ? 1.13 : 1)
                     .animation(reduced ? nil : .easeOut(duration:0.14),value:dragging)
                     .offset(x:hue*span)
+                    .animation(dragging || reduced ? nil : .easeOut(duration:0.14),value:hue)
             }
             .frame(height:26).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0)
                 .updating($dragging) { _, state, _ in state = true }
+                .updating($grabOffset) { drag, offset, _ in
+                    guard offset == nil else { return }
+                    let distance = drag.startLocation.x - (13 + hue * span)
+                    offset = abs(distance) <= 13 ? distance : 0
+                }
                 .onChanged { drag in
-                    if grabOffset == nil {
-                        let distance = drag.startLocation.x - (13 + hue * span)
-                        grabOffset = abs(distance) <= 13 ? distance : 0
-                    }
-                    hue = min(1,max(0,(drag.location.x-13-(grabOffset ?? 0))/span))
+                    let distance = drag.startLocation.x - (13 + hue * span)
+                    let offset = grabOffset ?? (abs(distance) <= 13 ? distance : 0)
+                    let next = min(1,max(0,(drag.location.x-13-offset)/span))
+                    if abs(next-hue) > 0.000001 { tone.hue = next }
                 })
-            .onChange(of:dragging) { if !dragging { grabOffset = nil } }
         }.frame(height:26)
-        .accessibilityElement().accessibilityLabel("Hue")
-        .accessibilityValue(String(Int((hue*360).rounded()))+"°")
-        .accessibilityAdjustableAction { direction in
-            hue = min(1,max(0,hue+(direction == .increment ? 1 : -1)/36))
+        .focusable().focused($focused).focusEffectDisabled()
+        .overlay {
+            if focused && NSApp.isFullKeyboardAccessEnabled {
+                RoundedRectangle(cornerRadius:10).strokeBorder(Color.accentColor,lineWidth:1.5)
+                    .allowsHitTesting(false)
+            }
         }
+        .onKeyPress(.leftArrow) { step(-1); return .handled }
+        .onKeyPress(.rightArrow) { step(1); return .handled }
+        .accessibilityElement().accessibilityLabel("Hue")
+        .accessibilityValue(String(Int((tone.hue*360).rounded()))+"°")
+        .accessibilityAdjustableAction { direction in
+            step(direction == .increment ? 1 : -1)
+        }
+    }
+}
+
+private struct DevToneEditor: View {
+    @Binding var tone: DevTone
+    let name: String
+    @Environment(\.dismiss) private var dismiss
+    @DevState private var hex: String
+    @DevState private var rejected: String?
+
+    init(tone: Binding<DevTone>, name: String) {
+        _tone = tone
+        self.name = name
+        _hex = DevState(initialValue:tone.wrappedValue.hex)
+    }
+
+    // Allow partial input while typing. Keep an error attached to the exact
+    // rejected string even if AppKit sends one more edit after Return.
+    private var invalid: Bool {
+        var digits = hex.trimmingCharacters(in:.whitespacesAndNewlines)
+        if digits.first == "#" { digits.removeFirst() }
+        return rejected == hex || digits.count > 6 || !digits.allSatisfy(\.isHexDigit)
+    }
+
+    private func commitHex() {
+        guard hex != tone.hex else { return }
+        guard let value = tone.replacingHex(hex) else { rejected = hex; return }
+        tone = value
+        hex = value.hex
+        rejected = nil
+    }
+
+    private var hexField: some View {
+        let shape = RoundedRectangle(cornerRadius:7)
+        let border = invalid ? Color.red.opacity(0.8) : Color.clear
+        return TextField("Hex",text:$hex)
+            .font(.system(size:12,design:.monospaced))
+            .textFieldStyle(.plain)
+            .frame(width:72)
+            .padding(.vertical,4).padding(.horizontal,6)
+            .background(Color.primary.opacity(0.07),in:shape)
+            .overlay(shape.strokeBorder(border,lineWidth:1))
+            .accessibilityLabel("Hex color")
+            .onSubmit { commitHex() }
+    }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                if invalid {
+                    Text("Use 3 or 6 hex digits").font(.caption).foregroundStyle(.red)
+                } else {
+                    Text(name).fontWeight(.medium)
+                }
+                Spacer()
+                hexField
+            }
+            DevHueRail(tone:$tone)
+            Grid(horizontalSpacing:10,verticalSpacing:9) {
+                GridRow {
+                    Text("Saturation").gridColumnAlignment(.leading)
+                    Slider(value:$tone.saturation).accessibilityLabel("Saturation")
+                }
+                GridRow {
+                    Text("Brightness")
+                    Slider(value:$tone.brightness).accessibilityLabel("Brightness")
+                }
+            }.controlSize(.small)
+        }
+        .onChange(of:tone) { hex = tone.hex; rejected = nil }
+        .onExitCommand { hex = tone.hex; dismiss() }
+        .onDisappear { if !invalid { commitHex() } }
+        .padding(14).frame(width:230)
+        .background(Color(nsColor:.windowBackgroundColor).opacity(0.75))
     }
 }
 
@@ -164,51 +261,40 @@ private struct DevStop: View {
     let active: Bool
     let select: () -> Void
     @DevState private var editing = false
-    @DevState private var hex = ""
+    @DevState private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private var swatch: some View {
+        let ink: Color = tone.light ? Color.black.opacity(0.72) : Color.white.opacity(0.94)
+        let ring = active ? Color.accentColor : Color.primary.opacity(hovering ? 0.25 : 0)
+        return RoundedRectangle(cornerRadius:6).fill(tone.color)
+            .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(Color.primary.opacity(0.15),lineWidth:0.5))
+            .frame(width:18,height:18)
+            .overlay {
+                if active {
+                    Image(systemName:"slider.horizontal.3")
+                        .font(.system(size:10,weight:.semibold))
+                        .foregroundStyle(ink)
+                }
+            }
+            .padding(3)
+            .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(ring,lineWidth:1.5))
+            .frame(width:25,height:26).contentShape(Rectangle())
+    }
+
     var body: some View {
         Button {
-            if active { hex = tone.hex; editing = true }
+            if active { editing = true }
             else { select() }
-        } label: {
-            RoundedRectangle(cornerRadius:6).fill(tone.color)
-                .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(.primary.opacity(0.15),lineWidth:0.5))
-                .frame(width:19,height:19).padding(2)
-                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(active ? Color.accentColor : .clear,lineWidth:1.5))
-                .frame(width:25,height:26).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        } label: { swatch }
+        .buttonStyle(.plain).onHover { hovering = $0 }
+        .animation(reduced ? nil : .easeOut(duration:0.12),value:active)
+        .animation(reduced ? nil : .easeOut(duration:0.12),value:hovering)
         .accessibilityLabel(name).accessibilityValue(tone.hex)
         .accessibilityAddTraits(active ? .isSelected : [])
         .help(active ? "Edit "+name.lowercased()+" brightness, saturation or hex" : "Select "+name.lowercased()+" for the hue slider")
         .popover(isPresented:$editing) {
-            VStack(alignment:.leading,spacing:10) {
-                HStack {
-                    Text(name).fontWeight(.medium)
-                    Spacer()
-                    TextField("Hex",text:$hex).monospaced().textFieldStyle(.plain)
-                        .frame(width:72).padding(.vertical,4).padding(.horizontal,6)
-                        .background(.primary.opacity(0.07),in:RoundedRectangle(cornerRadius:7))
-                        .onSubmit {
-                            if hex != tone.hex { tone.apply(hex) }
-                            hex = tone.hex
-                        }
-                }
-                DevHueRail(hue:$tone.hue)
-                Grid(horizontalSpacing:10,verticalSpacing:9) {
-                    GridRow {
-                        Text("Saturation").gridColumnAlignment(.leading)
-                        Slider(value:$tone.saturation).accessibilityLabel("Saturation")
-                    }
-                    GridRow {
-                        Text("Brightness")
-                        Slider(value:$tone.brightness).accessibilityLabel("Brightness")
-                    }
-                }.controlSize(.small)
-            }
-            .onChange(of:tone) { hex = tone.hex }
-            .onDisappear { if hex != tone.hex { tone.apply(hex) } }
-            .padding(14).frame(width:230)
-            .background(Color(nsColor:.windowBackgroundColor).opacity(0.75))
+            DevToneEditor(tone:$tone,name:name)
         }
     }
 }
@@ -238,9 +324,10 @@ struct DevBackdropControls: View {
                     if style.kind == .gradient {
                         DevStop(tone:$style.start,name:"Start color",active:!editingEnd) { editingEnd = false }
                         DevStop(tone:$style.end,name:"End color",active:editingEnd) { editingEnd = true }
-                        DevHueRail(hue:editingEnd ? $style.end.hue : $style.start.hue)
+                        DevHueRail(tone:editingEnd ? $style.end : $style.start)
                     } else {
-                        DevHueRail(hue:$style.solidHue)
+                        DevStop(tone:$style.solid,name:"Solid color",active:true) {}
+                        DevHueRail(tone:$style.solid)
                     }
                 }
             }
@@ -254,8 +341,8 @@ struct DevBackdropControls: View {
     private func adjust(_ name:String, _ value:Binding<Double>, _ range:ClosedRange<Double>, _ label:String) -> some View {
         GridRow {
             Text(name).foregroundStyle(.secondary).gridColumnAlignment(.leading)
-            Slider(value:value,in:range).accessibilityLabel(name)
-            Text(label).monospacedDigit().frame(width:27,alignment:.leading)
+            Slider(value:value,in:range).accessibilityLabel(name).accessibilityValue(label)
+            Text(label).monospacedDigit().frame(width:27,alignment:.leading).accessibilityHidden(true)
         }
     }
 }

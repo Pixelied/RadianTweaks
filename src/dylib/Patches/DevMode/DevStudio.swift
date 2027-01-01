@@ -184,7 +184,7 @@ private struct DevReview: View {
         .onChange(of:drawing.marks.map(\.text)) { copied = false }
         .onChange(of:drawing.marks.map(\.id)) { copied = false }
         .onChange(of:drawing.marks.map(\.offset)) { copied = false }
-        .onChange(of:drawing.style.solidHue) { copied = false }
+        .onChange(of:drawing.style.solid) { copied = false }
         .onChange(of:drawing.style.customStart) { copied = false }
         .onChange(of:drawing.style.customEnd) { copied = false }
         .onChange(of:drawing.style.hue) { copied = false }
