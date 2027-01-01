@@ -48,6 +48,12 @@ final class DevToolbar {
         return RTBool(field, "isOpen") || RTBool(field, "isCollapsing") || press.frame.isEmpty
     }
 
+    // The press view can return before the editor has faded away.
+    var returning: Bool {
+        guard let field, !editing, let plane = RTObject(field,"domainPlane") as? CALayer else { return false }
+        return plane.opacity < 0.999 && (RTObject(field,"material") as? NSView)?.isHidden == false
+    }
+
     func replaceLabel(_ flag: Bool) {
         for (layer, mask) in [(domain as CALayer?, domainMask), (hover, hoverMask)] {
             guard let layer else { continue }
@@ -64,6 +70,7 @@ final class DevToolbar {
 @objc(RTDevCompactURL) final class DevCompactURL: NSObject {
     private static let active = NSMapTable<NSView,DevCompactURL>.weakToWeakObjects()
     private weak var anchor: NSView?
+    private weak var domainPlane: CALayer?
     private weak var clip: NSView?
     private weak var shell: NSView?
     private weak var field: NSView?
@@ -142,6 +149,9 @@ final class DevToolbar {
               RTDevCanRefresh(field), !RTBool(field,"presentsSplits"),
               let press = RTObject(field,"press") as? NSView,
               let action = Mirror(reflecting:press).descendant("action") as? () -> Void,
+              let domain = RTObject(field,"domain") as? CATextLayer, domain.mask == nil,
+              let hover = RTObject(field,"domainHover") as? CALayer, hover.mask == nil,
+              let plane = RTObject(field,"domainPlane") as? CALayer, plane.mask == nil,
               let leading = (RTObject(shell,"leading") as? NSView)?.layer, leading.mask == nil,
               let trailing = (RTObject(shell,"trailingGroup") as? NSView)?.layer, trailing.mask == nil,
               let old = Geometry(shell), root.bounds.width >= 400 else { return false }
@@ -164,11 +174,17 @@ final class DevToolbar {
         bounds = root.bounds
         frames = (clip.frame,shell.frame)
         Self.active.setObject(self,forKey:clip)
-        for layer in [leading,trailing] {
+        // The native domain is host-only. Keep it masked through both ends
+        // of the animation and give the full address the same visibility.
+        domainPlane = plane
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [leading,trailing,domain,hover,plane] {
             let mask = CALayer()
             layer.mask = mask
             masks.append((layer,mask))
         }
+        CATransaction.commit()
         clip.frame = root.bounds
         let y = max(0,frame.midY-18)
         shell.frame = CGRect(x:0,y:y,width:bounds.width,height:bounds.height-y)
@@ -207,7 +223,7 @@ final class DevToolbar {
             }
             return event
         }
-        let check = Timer(timeInterval:0.04,repeats:true) { [weak self] _ in self?.check() }
+        let check = Timer(timeInterval:1.0/60,repeats:true) { [weak self] _ in self?.check() }
         timer = check
         RunLoop.main.add(check, forMode:.common)
         return true
@@ -274,6 +290,10 @@ final class DevToolbar {
             // Never leave a second surface behind another focused control.
             let now = CACurrentMediaTime()
             if closing == nil { closing = now }
+            if let anchor, anchor.alphaValue == 0, let plane = domainPlane, plane.opacity >= 0.999 {
+                anchor.alphaValue = 1
+                DevMotion.appear(anchor)
+            }
             let visible = (RTObject(field,"material") as? NSView)?.isHidden == false
             // Losing focus precedes the last collapse frame, especially on
             // a page click. Unmounting here freezes the native spring halfway
@@ -303,8 +323,9 @@ final class DevToolbar {
         closing = nil
         dismiss()
         if let clip { Self.active.removeObject(forKey:clip) }
-        for (layer,mask) in masks where layer.mask === mask { layer.mask = nil }
-        masks.removeAll()
+        domainPlane = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         anchor?.alphaValue = 1
         if let shell, let clip, let current = Geometry(shell), current.bar == applied {
             if let field, RTBool(field,"isOpen") {
@@ -318,6 +339,9 @@ final class DevToolbar {
             clip.frame = frames.0
             shell.needsLayout = true
         }
+        for (layer,mask) in masks where layer.mask === mask { layer.mask = nil }
+        masks.removeAll()
+        CATransaction.commit()
         clip?.superview?.needsLayout = true
     }
     deinit { finish() }

@@ -21,7 +21,10 @@ final class DevChoice: NSView {
         override func mouseUp(with event:NSEvent) { (superview as? DevChoice)?.end(event) }
     }
     private var radius: CGFloat { equalWidths ? 8 : DevStrip.radius }
+    private let resting = NSView()
     private let glass = NSGlassEffectView()
+    private var origin: CGFloat = 0
+    private var dragging = false
     private let equalWidths:Bool
     private var grab:CGFloat?
     private var preview:Int?
@@ -36,7 +39,15 @@ final class DevChoice: NSView {
         self.changed = changed
         super.init(frame:.zero)
         wantsLayer = true
-        // One continuous glass surface, at rest and throughout a drag.
+        resting.wantsLayer = true
+        resting.layer?.cornerCurve = .continuous
+        resting.layer?.cornerRadius = radius
+        resting.setAccessibilityElement(false)
+        addSubview(resting)
+        updateFill()
+        // The idle fill is independent of the background sampled by the
+        // surrounding glass. Only expose the interactive lens during a drag.
+        glass.alphaValue = 0
         glass.style = .regular
         glass.cornerRadius = radius
         glass.effectIsInteractive = DevMotion.enabled
@@ -82,7 +93,9 @@ final class DevChoice: NSView {
             }
             x = next
         }
-        if grab == nil, buttons.indices.contains(current) { glass.frame = buttons[current].frame }
+        if !dragging, buttons.indices.contains(current) {
+            resting.frame = buttons[current].frame
+        }
     }
     override func hitTest(_ point:NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
@@ -97,28 +110,31 @@ final class DevChoice: NSView {
             button.contentTintColor = button.tag == value ? .labelColor : .secondaryLabelColor
         }
     }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateFill()
+    }
+    private func updateFill() {
+        let high = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        let color = dark ? NSColor.white : NSColor.black
+        resting.layer?.backgroundColor = color.withAlphaComponent(high ? 0.25 : dark ? 0.18 : 0.115).cgColor
+    }
     private func begin(_ button:NSButton,_ event:NSEvent) {
         guard button.isEnabled else { return }
         let point = convert(event.locationInWindow,from:nil)
+        origin = point.x
         grab = point.x-button.frame.midX
         preview = button.tag
         tint(button.tag)
         glass.effectIsInteractive = DevMotion.enabled
-        let lifted = button.frame.insetBy(dx:-2,dy:-2)
-        glass.cornerRadius = radius + 2
-        NSAnimationContext.runAnimationGroup {
-            $0.duration = DevMotion.enabled ? 0.11 : 0
-            $0.timingFunction = CAMediaTimingFunction(name:.easeOut)
-            glass.animator().frame = lifted
-        }
     }
     private func move(_ event:NSEvent) {
         guard let grab else { return }
         let point = convert(event.locationInWindow,from:nil)
+        guard dragging || abs(point.x-origin) >= 2 else { return }
         let candidate = index(at:point.x)
         if candidate != preview { preview = candidate; tint(candidate) }
-        // Track the grab point, including grabs near a segment's edge.
-        // Interpolate widths for the unequal Capture and color choices.
         let x = point.x-grab
         let right = buttons.firstIndex { $0.frame.midX >= x } ?? buttons.count-1
         let b = buttons[right].frame
@@ -126,14 +142,28 @@ final class DevChoice: NSView {
         let t = min(1,max(0,(x-a.midX)/max(1,b.midX-a.midX)))
         let frame = CGRect(x:a.minX+(b.minX-a.minX)*t,y:0,
                            width:a.width+(b.width-a.width)*t,height:bounds.height)
-        glass.frame = frame.insetBy(dx:-2,dy:-2)
+        // Stretch between detents, then settle around each label. Resist
+        // movement beyond the end buttons without losing the grab point.
+        let motion = DevMotion.enabled
+        let stretch: CGFloat = motion ? 4*t*(1-t) : 0
+        let over = x-frame.midX
+        let drift: CGFloat = motion ? 2*over/(abs(over)+9) : 0
+        let lift: CGFloat = motion ? 2 : 0
+        glass.cornerRadius = radius + lift + 2*stretch
+        glass.frame = frame.insetBy(dx:-lift-3*stretch,dy:-lift).offsetBy(dx:drift,dy:0)
+        if !dragging {
+            dragging = true
+            NSAnimationContext.runAnimationGroup {
+                $0.duration = motion ? 0.09 : 0
+                resting.animator().alphaValue = 0
+                glass.animator().alphaValue = 1
+            }
+        }
     }
     private func end(_ event:NSEvent) {
         guard grab != nil else { return }
         let point = convert(event.locationInWindow,from:nil)
         let destination = bounds.insetBy(dx:-3,dy:-3).contains(point) ? index(at:point.x) : current
-        // Collapse in place. Returning to the previous value here would send
-        // the fading glass in the opposite direction from the selected label.
         finish(at:destination)
         if destination != current { changed(destination) }
     }
@@ -143,12 +173,17 @@ final class DevChoice: NSView {
         preview = nil
         let index = destination ?? current
         tint(index)
+        guard dragging else { return }
+        dragging = false
         let target = buttons[index].frame
+        resting.frame = target
         glass.cornerRadius = radius
         NSAnimationContext.runAnimationGroup {
-            $0.duration = DevMotion.enabled ? 0.15 : 0
+            $0.duration = DevMotion.enabled ? 0.14 : 0
             $0.timingFunction = CAMediaTimingFunction(name:.easeOut)
             glass.animator().frame = target
+            glass.animator().alphaValue = 0
+            resting.animator().alphaValue = 1
         }
     }
     @objc private func cancelTracking(_ note:Notification) { finish() }
@@ -169,7 +204,7 @@ final class DevChoice: NSView {
     func restoreSelection() {
         guard grab == nil else { return }
         tint(current)
-        glass.frame = buttons[current].frame
+        resting.frame = buttons[current].frame
     }
     func select(_ index:Int) {
         guard current != index, buttons.indices.contains(index) else { return }
@@ -185,8 +220,8 @@ final class DevChoice: NSView {
             NSAnimationContext.runAnimationGroup {
                 $0.duration = 0.16
                 $0.timingFunction = CAMediaTimingFunction(name:.easeOut)
-                glass.animator().frame = rect
+                resting.animator().frame = rect
             }
-        } else { glass.frame = rect }
+        } else { resting.frame = rect }
     }
 }

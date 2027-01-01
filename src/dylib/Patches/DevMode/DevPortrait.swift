@@ -65,7 +65,7 @@ struct DevOptions<Value: RawRepresentable & Equatable>: View where Value.RawValu
     var body: some View {
         Strip(options:self)
             .frame(maxWidth:.infinity).frame(height:26).padding(3)
-            .background(.primary.opacity(0.036),in:RoundedRectangle(cornerRadius:11))
+            .background(Color(nsColor:.labelColor).opacity(0.055),in:RoundedRectangle(cornerRadius:11))
     }
 
     private struct Strip: NSViewRepresentable {
@@ -266,7 +266,7 @@ private struct DevStop: View {
 
     private var swatch: some View {
         let ink: Color = tone.light ? Color.black.opacity(0.72) : Color.white.opacity(0.94)
-        let ring = active ? Color.accentColor : Color.primary.opacity(hovering ? 0.25 : 0)
+        let ring = Color(nsColor:.labelColor).opacity(active ? 0.50 : hovering ? 0.23 : 0)
         return RoundedRectangle(cornerRadius:6).fill(tone.color)
             .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(Color.primary.opacity(0.15),lineWidth:0.5))
             .frame(width:18,height:18)
@@ -278,7 +278,7 @@ private struct DevStop: View {
                 }
             }
             .padding(3)
-            .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(ring,lineWidth:1.5))
+            .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(ring,lineWidth:1))
             .frame(width:25,height:26).contentShape(Rectangle())
     }
 
@@ -291,11 +291,73 @@ private struct DevStop: View {
         .animation(reduced ? nil : .easeOut(duration:0.12),value:active)
         .animation(reduced ? nil : .easeOut(duration:0.12),value:hovering)
         .accessibilityLabel(name).accessibilityValue(tone.hex)
+        .accessibilityHint(active ? "Edit saturation, brightness and hex" : "Select for the hue slider")
         .accessibilityAddTraits(active ? .isSelected : [])
         .help(active ? "Edit "+name.lowercased()+" brightness, saturation or hex" : "Select "+name.lowercased()+" for the hue slider")
         .popover(isPresented:$editing) {
             DevToneEditor(tone:$tone,name:name)
         }
+    }
+}
+
+/// All three tracks use the same bounds. The handle can reach either end
+/// without a variable amount of empty track next to the numeric column.
+private struct DevAdjustment: View {
+    let name: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let label: String
+    @GestureState private var grab: CGFloat?
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private func set(_ number: Double) {
+        value = min(range.upperBound,max(range.lowerBound,(number/step).rounded()*step))
+    }
+    var body: some View {
+        GeometryReader { g in
+            let span = max(1,g.size.width-16)
+            let length = range.upperBound-range.lowerBound
+            let x = span*((value-range.lowerBound)/length)
+            let handle = RoundedRectangle(cornerRadius:6)
+            ZStack(alignment:.leading) {
+                Capsule().fill(Color(nsColor:.labelColor).opacity(0.16))
+                    .frame(height:4)
+                Capsule().fill(Color.accentColor).frame(width:x+8,height:4)
+                handle.fill(.white)
+                    .overlay(handle.strokeBorder(.black.opacity(0.12),lineWidth:0.5))
+                    .frame(width:16,height:13)
+                    .shadow(color:.black.opacity(0.2),radius:1.5,y:1)
+                    .scaleEffect(grab != nil && !reduced ? 1.08 : 1)
+                    .animation(reduced ? nil : .easeOut(duration:0.1),value:grab != nil)
+                    .offset(x:x)
+            }
+            .frame(height:20).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:0)
+                .updating($grab) { drag, offset, _ in
+                    guard offset == nil else { return }
+                    let delta = drag.startLocation.x-x-8
+                    offset = abs(delta) <= 8 ? delta : 0
+                }
+                .onChanged { drag in
+                    let delta = drag.startLocation.x-x-8
+                    let bias = grab ?? (abs(delta) <= 8 ? delta : 0)
+                    guard drag.translation.width != 0 || abs(delta) > 8 else { return }
+                    set(range.lowerBound+length*(drag.location.x-8-bias)/span)
+                })
+        }
+        .frame(height:20)
+        .focusable().focused($focused).focusEffectDisabled()
+        .overlay {
+            if focused && NSApp.isFullKeyboardAccessEnabled {
+                RoundedRectangle(cornerRadius:7).strokeBorder(Color.accentColor,lineWidth:1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onKeyPress(.leftArrow) { set(value-step); return .handled }
+        .onKeyPress(.rightArrow) { set(value+step); return .handled }
+        .accessibilityElement().accessibilityLabel(name).accessibilityValue(label)
+        .accessibilityAdjustableAction { set(value + ($0 == .increment ? step : -step)) }
     }
 }
 
@@ -332,17 +394,17 @@ struct DevBackdropControls: View {
                 }
             }
         }
-        Grid(horizontalSpacing:10,verticalSpacing:9) {
+        Grid(horizontalSpacing:8,verticalSpacing:3) {
             adjust("Padding", $style.inset, 0.03...0.24, String(Int((style.inset*100).rounded()))+"%")
-            adjust("Corners", $style.radius, 0...36, String(Int(style.radius.rounded())))
+            adjust("Corners", $style.radius, 0...36, String(Int(style.radius.rounded()))+" px", step:1)
             adjust("Shadow", $style.shadow, 0...0.6, String(Int((style.shadow*100).rounded()))+"%")
         }.controlSize(.small)
     }
-    private func adjust(_ name:String, _ value:Binding<Double>, _ range:ClosedRange<Double>, _ label:String) -> some View {
+    private func adjust(_ name:String, _ value:Binding<Double>, _ range:ClosedRange<Double>, _ label:String, step: Double = 0.01) -> some View {
         GridRow {
             Text(name).foregroundStyle(.secondary).gridColumnAlignment(.leading)
-            Slider(value:value,in:range).accessibilityLabel(name).accessibilityValue(label)
-            Text(label).monospacedDigit().frame(width:27,alignment:.leading).accessibilityHidden(true)
+            DevAdjustment(name:name,value:value,range:range,step:step,label:label)
+            Text(label).monospacedDigit().frame(width:32,alignment:.leading).accessibilityHidden(true)
         }
     }
 }
@@ -383,10 +445,14 @@ struct DevPortrait: View {
                     }.padding(10)
                 } else if failed { Text("Preview unavailable") }
                 else { ProgressView().controlSize(.small) }
-            }.frame(height:162).background(.primary.opacity(0.04),in:RoundedRectangle(cornerRadius:18))
+            }.frame(height:162)
+                // The native 20 pt popover corner and the inset preview
+                // share a center. Draw the well above the backdrop material.
+                .background(Color(nsColor:.labelColor).opacity(0.065),in:RoundedRectangle(cornerRadius:6))
+                .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(Color(nsColor:.labelColor).opacity(0.075),lineWidth:0.5))
             DevBackdropControls(style: $style)
             Button { capture(style) } label: {
-                Label("Select what to capture", systemImage:"camera").frame(maxWidth:.infinity)
+                Label("Select area or element", systemImage:"camera").frame(maxWidth:.infinity)
             }.controlSize(.large).buttonStyle(.glassProminent).keyboardShortcut(.defaultAction)
         }.padding(14).frame(width: 308).background(Color(nsColor:.windowBackgroundColor).opacity(0.67))
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: style.kind)

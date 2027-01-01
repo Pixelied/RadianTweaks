@@ -132,6 +132,7 @@ final class DevRulerHUD: NSGlassEffectView {
     private let audit = NSTextField(labelWithString:"")
     private let note = NSTextField(labelWithString:"")
     private let actions = ["Pin","Outlines","Note"].map { NSButton(title:$0,target:nil,action:nil) }
+    private var showingCheck = false
     private let toggle = NSButton(), copy = NSButton(), icon = NSImageView()
     private let panel = NSView(), divider = NSView()
     private(set) var target = CGRect.zero
@@ -232,7 +233,15 @@ final class DevRulerHUD: NSGlassEffectView {
             compact = parts[1]
             name = parts[0]+"   "+compact
         }
-        if hint.hasPrefix("Copied") { name = hint; compact = "Copied" }
+        let copied = hint.hasPrefix("Copied")
+        let symbol = copied ? "checkmark" : "doc.on.doc"
+        if showingCheck != copied {
+            showingCheck = copied
+            copy.image = NSImage(systemSymbolName:symbol,accessibilityDescription:"Copy report")
+            DevMotion.appear(copy)
+        }
+        if copied { name = hint; compact = "Copied" }
+        if hint == "Copy failed" { name = hint; compact = hint }
         if hint.hasPrefix("Click the second") { name = hint; compact = "Pick end" }
         let textWidth = ceil((name as NSString).size(withAttributes:[.font:status.font!]).width)
         let desired = ruler.expanded ? 404 : min(404,max(280,210 + textWidth))

@@ -110,6 +110,7 @@ private struct DevReview: View {
     }
     @DevState private var failed = false
     @DevState private var copied = false
+    @DevState private var copyCount = 0
     @DevState var canvas = false
     private var tool: DevInk { drawing.selection?.tool ?? drawing.tool }
     private var inspectorTitle: String {
@@ -132,6 +133,7 @@ private struct DevReview: View {
         export { data in
             NSPasteboard.general.clearContents()
             guard NSPasteboard.general.setData(data,forType:.png) else { failed = true;return }
+            copyCount &+= 1
             withAnimation(animation) { copied = true }
         }
     }
@@ -194,8 +196,10 @@ private struct DevReview: View {
         .onChange(of:drawing.style.radius) { copied = false }
         .onChange(of:drawing.style.shadow) { copied = false }
         .onChange(of:drawing.framed) { copied = false }
-        .onChange(of:copied) {
-            if copied { DispatchQueue.main.asyncAfter(deadline:.now()+1.5) { withAnimation(animation) { copied = false } } }
+        .task(id:copyCount) {
+            guard copied else { return }
+            do { try await Task.sleep(for:.seconds(1.5)) } catch { return }
+            withAnimation(animation) { copied = false }
         }
         .alert("Couldn’t export the capture",isPresented:$failed) { Button("OK") {} }
     }

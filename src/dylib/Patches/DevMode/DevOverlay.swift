@@ -1003,8 +1003,8 @@ final class DevOverlay: NSView {
                     self.finish("Styles unavailable"); return
                 }
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(css, forType:.string)
-                self.finish("Text styles copied")
+                guard NSPasteboard.general.setString(css, forType:.string) else { self.finish("Copy failed"); return }
+                self.finish("Typography copied")
                 return
             }
             if self.mode == 2 {
@@ -1027,7 +1027,7 @@ final class DevOverlay: NSView {
                     self.finish("No unique selector"); return
                 }
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(selector, forType: .string)
+                guard NSPasteboard.general.setString(selector, forType: .string) else { self.finish("Copy failed"); return }
                 self.finish("Selector copied")
             } else if self.bounds.contains(self.selection) {
                 // Document clips can reflow viewport-relative elements. Crop
@@ -1159,7 +1159,7 @@ final class DevOverlay: NSView {
             if rgb != rendered { self.showColor(rgb) }
             guard self.commit, self.bar?.valid == true else { return }
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(self.label, forType: .string)
+            guard NSPasteboard.general.setString(self.label, forType: .string) else { self.finish("Copy failed"); return }
             self.finish(self.label + " copied")
         }
     }
@@ -1280,7 +1280,7 @@ final class DevOverlay: NSView {
         let report = lines.filter{ !$0.isEmpty }.joined(separator:"\n")
         guard !report.isEmpty else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(report,forType:.string)
+        guard NSPasteboard.general.setString(report,forType:.string) else { updateHUD("Copy failed"); return }
         reportFeedback?.invalidate()
         reportFeedback = Timer.scheduledTimer(withTimeInterval:1.3,repeats:false) { [weak self] _ in self?.updateHUD() }
         updateHUD("Copied measurement")

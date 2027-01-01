@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DevInk: String, CaseIterable {
-    case select = "arrow.up.left", photo = "photo", text = "textformat", oval = "circle",
+    case select = "cursorarrow", photo = "photo", text = "textformat", oval = "circle",
          box = "square", arrow = "arrow.up.right", pen = "scribble"
     var name: String {
         switch self {

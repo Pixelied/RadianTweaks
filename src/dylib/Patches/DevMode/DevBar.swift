@@ -9,7 +9,14 @@ private final class DevButton: NSButton {
     private(set) var pressTime:TimeInterval = 0
     override func mouseDown(with event:NSEvent) {
         pressTime = event.timestamp
+        if !normal.isEmpty { glyph.alphaValue = 0.65 }
         super.mouseDown(with:event)
+        if !normal.isEmpty {
+            NSAnimationContext.runAnimationGroup {
+                $0.duration = DevMotion.enabled ? 0.11 : 0
+                glyph.animator().alphaValue = 1
+            }
+        }
     }
     private let highlightLayer = CALayer()
     override func layout() {
@@ -27,7 +34,7 @@ private final class DevButton: NSButton {
         let correction:CGPoint
         switch current {
         case "xmark","ellipsis": correction = CGPoint(x:-0.5,y:0)
-        case "link": correction = CGPoint(x:0.5,y:-0.5)
+        case "link","checkmark": correction = CGPoint(x:0.5,y:-0.5)
         case "doc.viewfinder": correction = CGPoint(x:0,y:-0.5)
         case "photo": correction = CGPoint(x:0.5,y:0)
         default: correction = .zero
@@ -39,7 +46,7 @@ private final class DevButton: NSButton {
     private var normal = "", alternate = "", current = ""
     func configure(_ symbol:String) {
         normal = symbol
-        alternate = ["chevron.left.forwardslash.chevron.right":"xmark"][symbol] ?? symbol
+        alternate = ["chevron.left.forwardslash.chevron.right":"xmark","link":"checkmark"][symbol] ?? symbol
         let optical: [String:CGFloat] = ["chevron.left.forwardslash.chevron.right":12.5,
             "ruler":13.5,"ellipsis":15,"link":13.5,"doc.viewfinder":14.5]
         glyph.symbolConfiguration = .init(pointSize:optical[symbol] ?? 14,weight:.medium)
@@ -100,11 +107,42 @@ private final class DevButton: NSButton {
     }
 }
 
+/// Match Radian's transient address confirmation without consuming clicks.
+private final class DevNotice: NSGlassEffectView {
+    private let label = NSTextField(labelWithString:"")
+    init(_ text:String) {
+        super.init(frame:.zero)
+        style = .regular
+        cornerRadius = 18
+        label.stringValue = text
+        label.font = .systemFont(ofSize:13,weight:.medium)
+        label.alignment = .center
+        label.lineBreakMode = .byTruncatingMiddle
+        contentView = NSView()
+        contentView?.addSubview(label)
+    }
+    required init?(coder:NSCoder) { nil }
+    override func hitTest(_ point:NSPoint) -> NSView? { nil }
+    func position(in viewport:CGRect, compact:Bool) {
+        let width = min(max(0,viewport.width-12),ceil(label.intrinsicContentSize.width)+28)
+        let x = round(viewport.midX-width/2)
+        frame = CGRect(x:x,y:viewport.minY+(compact ? -24 : 12),width:width,height:36)
+        label.frame = CGRect(x:8,y:10,width:max(0,width-16),height:17)
+    }
+    func present() {
+        DevMotion.appear(self,lift:3)
+        NSAccessibility.post(element: self, notification: .announcementRequested, userInfo:[
+            .announcement:label.stringValue, .priority:NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+}
+
 final class DevBar: NSView, NSPopoverDelegate {
     weak var container: NSView?
     let site: DevSite, top: CGFloat
     var original: CGRect?
     private var toolbar: DevToolbar?
+    private var returningSince: CFTimeInterval?
+    private var awaitingFrame = false
     private let compactURL = DevCompactURL()
     private var pageParent: NSView? { container?.superview?.superview?.superview }
     private var inset: CGFloat = 0
@@ -115,6 +153,7 @@ final class DevBar: NSView, NSPopoverDelegate {
     private var overlay: DevOverlay?
     private var toast: Timer?
     private var message: Timer?
+    private var notice: DevNotice?
     private var portrait: NSPopover?
     private var escapeMonitor: Any?
     private func stopMonitoringEscape() {
@@ -210,8 +249,19 @@ final class DevBar: NSView, NSPopoverDelegate {
         guard let toolbar else { return }
         let slot = toolbar.slot
         if let slot, frame != slot { frame = slot }
-        let hide = toolbar.editing || slot == nil
-        toolbar.replaceLabel(!hide)
+        let waiting = toolbar.returning && slot != nil
+        if !waiting { returningSince = nil }
+        if waiting && returningSince == nil { returningSince = CACurrentMediaTime() }
+        let settling = returningSince.map { CACurrentMediaTime() - $0 < 0.45 } ?? false
+        if settling && !awaitingFrame {
+            awaitingFrame = true
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.0/60) { [weak self] in
+                self?.awaitingFrame = false
+                if self?.returningSince != nil { self?.syncToolbar() }
+            }
+        }
+        let hide = toolbar.editing || settling || slot == nil
+        toolbar.replaceLabel(slot != nil)
         if isHidden != hide { isHidden = hide }
         if hide && overlay != nil { stop() }
     }
@@ -230,7 +280,8 @@ final class DevBar: NSView, NSPopoverDelegate {
             syncToolbar()
         }
         if let overlay, overlay.frame.size != viewport.size { stop() }
-        if message == nil && overlay == nil { dimensions() }
+        notice?.position(in:viewport,compact:toolbar == nil)
+        if overlay == nil { dimensions() }
         return CGRect(x: rect.minX, y: rect.minY + inset, width: rect.width, height: rect.height - inset)
     }
     private var viewport: CGRect {
@@ -341,9 +392,8 @@ final class DevBar: NSView, NSPopoverDelegate {
         info.alignment = .left
         info.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         info.textColor = .secondaryLabelColor
-        let hint = message != nil
         info.lineBreakMode = .byTruncatingTail
-        info.isHidden = !hint && (width < 700 || !compact)
+        info.isHidden = width < 700 || !compact
         if !info.isHidden {
             let space = min(ceil(info.intrinsicContentSize.width)+5, max(0,right-left-12))
             info.frame = CGRect(x: left + 3, y: 10, width: space, height: 16)
@@ -393,19 +443,37 @@ final class DevBar: NSView, NSPopoverDelegate {
         overlay?.dismiss()
         overlay = nil
         showTool(nil)
+        clearNotice()
+    }
+    private func clearNotice() {
         message?.invalidate()
         message = nil
+        notice?.removeFromSuperview()
+        notice = nil
     }
     func tell(_ text: String) {
-        message?.invalidate()
-        info.stringValue = text
-        DevMotion.appear(info,lift:4)
-        message = Timer.scheduledTimer(withTimeInterval: 1.8, repeats: false) { [weak self] _ in
-            self?.message = nil
-            self?.dimensions()
-            self?.needsLayout = true
+        clearNotice()
+        guard let parent = pageParent else { return }
+        let bubble = DevNotice(text)
+        notice = bubble
+        bubble.position(in:viewport,compact:toolbar == nil)
+        parent.addSubview(bubble)
+        if toolbar == nil { url.alphaValue = 0 }
+        bubble.present()
+        message = Timer.scheduledTimer(withTimeInterval:1.45,repeats:false) { [weak self,weak bubble] _ in
+            guard let self, let bubble, self.notice === bubble else { return }
+            NSAnimationContext.runAnimationGroup {
+                $0.duration = DevMotion.enabled ? 0.14 : 0
+                bubble.animator().alphaValue = 0
+            } completionHandler: { [weak self,weak bubble] in
+                guard let self, let bubble, self.notice === bubble else { return }
+                self.clearNotice()
+                if self.toolbar == nil {
+                    self.url.alphaValue = 1
+                    DevMotion.appear(self.url)
+                }
+            }
         }
-        needsLayout = true
     }
     private func perform(_ name: String, in menu: String = "View") {
         stop()
@@ -435,13 +503,13 @@ final class DevBar: NSView, NSPopoverDelegate {
     @objc private func copyURL() {
         guard valid else { return }
         stop()
-        buttons[0].confirm()
         // Ask Radian to copy the active tab and show its own toast. Never use
         // the active tab command for a different pane or a credentialed URL.
         if let host = container?.superview?.superview,
            let tab = DevTab(host), tab.safeToCopy,
            RTBool(RTObject(host, "attachedSession"), "isTabActive"),
            DevMode.run("Edit", "Copy URL", in: window) {
+            buttons[0].confirm()
             if toolbar == nil {
                 url.alphaValue = 0
                 toast?.invalidate()
@@ -454,7 +522,8 @@ final class DevBar: NSView, NSPopoverDelegate {
             return
         }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(site.address, forType: .string)
+        guard NSPasteboard.general.setString(site.address, forType: .string) else { tell("Copy failed"); return }
+        buttons[0].confirm()
         tell("URL copied")
     }
     // A transient popover can dismiss on mouse-down, before NSButton
@@ -581,8 +650,7 @@ final class DevBar: NSView, NSPopoverDelegate {
         guard overlay?.mode != tag else { stop();return }
         overlay?.dismiss()
         overlay = nil
-        message?.invalidate()
-        message = nil
+        clearNotice()
         guard let container, let page = RTDevPage(container: container), let parent = pageParent else { stop();tell("Page unavailable"); return }
         let view = DevOverlay(frame: viewport, mode: tag, bar: self, page: page)
         overlay = view
