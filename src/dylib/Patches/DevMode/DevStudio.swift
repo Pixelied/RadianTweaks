@@ -194,6 +194,7 @@ private struct DevReview: View {
         .onChange(of:drawing.style.photo) { copied = false }
         .onChange(of:drawing.style.inset) { copied = false }
         .onChange(of:drawing.style.radius) { copied = false }
+        .onChange(of:drawing.style.watermark) { copied = false }
         .onChange(of:drawing.style.shadow) { copied = false }
         .onChange(of:drawing.framed) { copied = false }
         .task(id:copyCount) {
@@ -321,6 +322,7 @@ private struct DevReview: View {
                 if drawing.framed {
                     Divider()
                     DevBackdropControls(style:$drawing.style)
+                    Toggle("Radian watermark",isOn:$drawing.style.watermark).toggleStyle(.switch).controlSize(.small)
                 }
             } else {
                 if drawing.selection?.tool == .text {

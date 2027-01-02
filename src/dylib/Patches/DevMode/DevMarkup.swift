@@ -306,6 +306,7 @@ struct DevArtwork: View {
                     }
                     .shadow(color:.black.opacity(drawing.framed ? drawing.style.shadow : 0),radius:inset*0.42,y:inset*0.16)
                     .padding(inset)
+                if drawing.framed && drawing.style.watermark { DevWatermark(inset:inset) }
             }.clipped().contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:drawing.tool == .select || drawing.tool == .text ? 0 : 1.5).onChanged { event in
                 guard editing else { return }

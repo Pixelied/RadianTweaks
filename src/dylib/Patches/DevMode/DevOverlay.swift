@@ -18,6 +18,9 @@ final class DevOverlay: NSView {
     private var alignment: Int = 0 // left, top, right, bottom
     private var confirmPending = false
     private let tools = NSGlassEffectView()
+    private let captureHint=NSTextField(labelWithString:"")
+    private let captureDivider=NSBox()
+    private let pageActions=["Visible","Whole Page",""].map { NSButton(title:$0,target:nil,action:nil) }
     private let snapButton = NSButton()
     private let toolContent = NSView()
     private let accept = NSButton(title:"Capture",target:nil,action:nil)
@@ -44,6 +47,11 @@ final class DevOverlay: NSView {
         alignment = 0
         pendingGrip = nil
         grip = nil
+        ruler.trail=[]
+        vertex=nil
+        segment=nil
+        measuringLine=false
+        choosingEnd=false
         anchor = nil
         dragEnd = nil
         queued = false
@@ -69,6 +77,25 @@ final class DevOverlay: NSView {
             snapping = true
             freehand = false
             bar?.rulerHint(automatic ? "Click an element   ·   Drag across items" : "Click an element   ·   Drag to align edges")
+        }
+        if mode==1 {
+            captureHint.font = .systemFont(ofSize:12,weight:.medium)
+            captureHint.textColor = .secondaryLabelColor
+            captureDivider.boxType = .separator
+            toolContent.addSubview(captureHint)
+            toolContent.addSubview(captureDivider)
+            for (i,b) in pageActions.enumerated() {
+                b.tag=i
+                b.target=self
+                b.action = #selector(captureAction(_:))
+                b.font = .systemFont(ofSize:12,weight:.medium)
+                b.isBordered=false
+                b.image=NSImage(systemSymbolName:["macwindow","doc.viewfinder","xmark"][i],accessibilityDescription:nil)
+                b.symbolConfiguration = .init(pointSize:12,weight:.medium)
+                b.toolTip=["Capture visible area (V)","Capture full page (F)","Cancel (Esc)"][i]
+                b.setAccessibilityLabel(b.toolTip)
+                toolContent.addSubview(b)
+            }
         }
         targetKind.setAccessibilityLabel("Capture mode")
         targetKind.toolTip = "Switch between "+snapName+" and Freehand (S)"
@@ -111,6 +138,42 @@ final class DevOverlay: NSView {
         tools.cornerRadius = DevStrip.outerRadius
         addSubview(tools)
         positionTools()
+    }
+    @objc private func captureAction(_ button:NSButton) {
+        if button.tag==2 { cancel() }
+        else { bar?.capturePage(button.tag+4) }
+    }
+    private func arrangeCapture() -> CGFloat {
+        let inset=DevStrip.inset
+        let side=DevStrip.side
+        let limit=bounds.width-20
+        let choice=targetKind.intrinsicContentSize.width
+        captureHint.stringValue=areaOnly ? "Drag an area" : "Click an element or drag an area"
+        let hintWidth=ceil(captureHint.intrinsicContentSize.width)+2
+        let full=choice+243
+        let showHint=full+hintWidth+18<=limit
+        let iconsOnly=limit<full
+        let tiny=limit<choice+119
+        captureHint.isHidden = !showHint || editing
+        captureDivider.isHidden = tiny || editing
+        var x=inset
+        if showHint {
+            captureHint.frame=CGRect(x:12,y:9,width:hintWidth,height:17)
+            x+=hintWidth+17
+        }
+        targetKind.frame=CGRect(x:x,y:inset,width:choice,height:side)
+        x+=choice+6
+        captureDivider.frame=CGRect(x:x,y:8,width:1,height:18)
+        if !tiny {x+=6}
+        for (index,b) in pageActions.enumerated() {
+            b.isHidden=editing || (tiny && index != 2) || limit<choice+40
+            if b.isHidden {continue}
+            b.imagePosition=iconsOnly || index==2 ? .imageOnly : .imageLeading
+            let width=iconsOnly || index==2 ? side : ceil((b.title as NSString).size(withAttributes:[.font:b.font!]).width)+33
+            b.frame=CGRect(x:x,y:inset,width:width,height:side)
+            x+=width+3
+        }
+        return x-3+inset
     }
     private func positionTools() {
         guard mode == 1 || mode == 2 else { return }
@@ -159,7 +222,8 @@ final class DevOverlay: NSView {
         snapButton.frame = CGRect(x:x,y:inset,width:small ? side : sw,height:side)
         x = snapButton.frame.maxX + 8
         accept.frame = CGRect(x:x,y:inset,width:aw,height:side)
-        let w = editing ? accept.frame.maxX+inset : targetKind.intrinsicContentSize.width+2*inset
+        let captureWidth=mode==1 ? arrangeCapture() : 0
+        let w = editing ? accept.frame.maxX+inset : captureWidth
         let fallback = CGRect(x:round((bounds.width-w)/2),y:bounds.height-height-20,width:w,height:height)
         if editing && !selection.isNull {
             let focus = selection.insetBy(dx:-12,dy:-12)
@@ -297,6 +361,154 @@ final class DevOverlay: NSView {
         painted = .null
         needsDisplay = true
     }
+    // Rulers are in viewport coordinates. They live only for this session.
+    private let rulerMenu = NSButton()
+    private var guideDrag:Int?
+    private var guideBefore:DevRuler.Guide?
+    private var vertex:Int?
+    private var lastGap:CGFloat = -1
+    private var linkedPoints:[CGPoint] {
+        guard let segment else { return [] }
+        return ruler.trail + [segment.0,segment.1]
+    }
+    private func installRulerMenu() {
+        rulerMenu.isBordered = false
+        rulerMenu.image = NSImage(systemSymbolName:"chevron.down",accessibilityDescription:nil)
+        rulerMenu.symbolConfiguration = .init(pointSize:9,weight:.bold)
+        rulerMenu.frame = CGRect(x:0,y:0,width:19,height:19)
+        rulerMenu.setAccessibilityLabel("Ruler options")
+        rulerMenu.toolTip = "Units, guides and layout · Drag from either ruler to add a guide"
+        rulerMenu.target = self
+        rulerMenu.action = #selector(showRulerOptions)
+        addSubview(rulerMenu)
+    }
+    @objc private func showRulerOptions() {
+        let menu=NSMenu()
+        func add(_ label:String,_ tag:Int,_ on:Bool=false,_ key:String="") {
+            let item=menu.addItem(withTitle:label,action:#selector(changeRuler(_:)),keyEquivalent:key)
+            item.keyEquivalentModifierMask=[]
+            item.target=self
+            item.tag=tag
+            item.state=on ? .on : .off
+            if tag==8 { item.isEnabled = !ruler.guides.isEmpty }
+        }
+        menu.autoenablesItems=false
+        add("Pixels",0,!ruler.rem)
+        add("Rems  ·  1 rem = "+String(format:"%g",Double(ruler.rootSize))+" px",1,ruler.rem)
+        menu.addItem(.separator())
+        add("Connect points",2,ruler.connected,"l")
+        add("Snap to edges",3,snapping,"s")
+        add("8 px grid",4,ruler.grid,"g")
+        add("12 columns",5,ruler.columns,"c")
+        menu.addItem(.separator())
+        add("Add horizontal guide",6)
+        add("Add vertical guide",7)
+        add("Clear guides",8)
+        menu.addItem(.separator())
+        add("Highlight page findings",9,ruler.review,"i")
+        add("Show CSS rules",11,ruler.showRules,"r")
+        add("Clear measurements",10)
+        menu.popUp(positioning:nil,at:CGPoint(x:3,y:20),in:self)
+    }
+    @objc private func changeRuler(_ item:NSMenuItem) { rulerAction(item.tag) }
+    func toggleRules() {
+        ruler.showRules.toggle()
+        ruler.expanded=true
+        ruler.rules=[]
+        updateReadout()
+        if anchor==nil { inspect() }
+        window?.makeFirstResponder(self)
+    }
+    func toggleFindings() { rulerAction(9) }
+    private func rulerAction(_ tag:Int) {
+        switch tag {
+        case 0,1:
+            ruler.rem = tag==1
+            RTDefaults().set(ruler.rem,forKey:"devRulerRem")
+            if let segment { measure(from:segment.0,to:segment.1,gap:lastGap) }
+            else if ruler.measurement != nil { measure(from:selection.origin,to:CGPoint(x:selection.maxX,y:selection.maxY)) }
+            else if !selection.isNull { inspect() }
+        case 2:
+            ruler.connected.toggle()
+            bar?.rulerHint(ruler.connected ? "Click to add points   ·   Delete to undo   ·   Return to finish" : "Click two points or drag a box")
+        case 3: toggleSnap()
+        case 4: ruler.grid.toggle()
+        case 5: ruler.columns.toggle()
+        case 6,7:
+            let vertical=tag==7
+            let limit=vertical ? bounds.width : bounds.height
+            var position=round(limit/2)
+            while ruler.guides.contains(where:{ $0.vertical==vertical && abs($0.at-position)<5 }) { position+=16 }
+            if position<limit { ruler.guides.append(.init(vertical:vertical,at:position)) }
+        case 8: ruler.guides.removeAll()
+        case 9: ruler.review.toggle(); if ruler.review { ruler.expanded=true }
+        case 10: ruler.kept=[]; resetSelection()
+        case 11: toggleRules()
+        default: return
+        }
+        window?.makeFirstResponder(self)
+        updateReadout()
+    }
+    private func beginGuide(_ p:CGPoint, event:NSEvent) -> Bool {
+        guard mode==2, !hideHUD else { return false }
+        guideBefore=nil
+        if p.x<18 || p.y<18 {
+            ruler.guides.append(.init(vertical:p.x<18,at:0))
+            guideDrag=ruler.guides.count-1
+        } else if let i=ruler.guideHit(p), !event.modifierFlags.contains(.option) {
+            if event.clickCount==2 {
+                ruler.guides.remove(at:i)
+                needsDisplay=true
+                return true
+            }
+            guideDrag=i
+            guideBefore=ruler.guides[i]
+        } else { return false }
+        updateGuide(p,event:event)
+        return true
+    }
+    private func updateGuide(_ p:CGPoint,event:NSEvent) {
+        guard let index=guideDrag else { return }
+        let guide=ruler.guides[index]
+        let value=guide.coordinate(p)
+        let step:CGFloat = ruler.grid && snapping && !event.modifierFlags.contains(.option) ? 8 : 1
+        ruler.guides[index].at=(value*cssScale/step).rounded()*step/cssScale
+        needsDisplay=true
+    }
+    private func finishGuide(_ p:CGPoint?,event:NSEvent) {
+        guard let index=guideDrag else {return}
+        if let p {
+            updateGuide(p,event:event)
+            let g=ruler.guides[index]
+            if !bounds.contains(p) || g.at < 18 || g.at > (g.vertical ? bounds.width : bounds.height) {
+                ruler.guides.remove(at:index)
+            } else { ruler.tick(nil,pin:true) }
+        } else if let guideBefore { ruler.guides[index]=guideBefore }
+        else { ruler.guides.remove(at:index) }
+        guideBefore=nil
+        guideDrag=nil
+        needsDisplay=true
+    }
+    private func setPath(_ points:[CGPoint]) {
+        guard points.count>=2 else {resetSelection();return}
+        let start=points[points.count-2],end=points[points.count-1]
+        ruler.trail=Array(points.dropLast(2))
+        measuringLine=true
+        anchor=start
+        dragEnd=end
+        choosingEnd=false
+        locked=true
+        measure(from:start,to:end)
+    }
+    private func moveVertex(_ p:CGPoint) {
+        guard let vertex else {return}
+        var points=linkedPoints
+        guard points.indices.contains(vertex) else {return}
+        pointer=p
+        points[vertex]=CGPoint(x:min(bounds.width,max(0,p.x)),y:min(bounds.height,max(0,p.y)))
+        setPath(points)
+    }
+
     private var ruler = DevRuler()
     private var hud: DevRulerHUD?
     private var reportPage: RTDevPage?
@@ -345,6 +557,7 @@ final class DevOverlay: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !leaving, frame.contains(point) else { return nil }
         let p = convert(point,from:superview)
+        if mode==2 && !hideHUD && rulerMenu.frame.contains(p) { return rulerMenu }
         for panel in [hud as NSView?,strip as NSView?,tools as NSView?].compactMap({ $0 }) where !panel.isHidden && panel.frame.contains(p) {
             if let hit = panel.hitTest(p) { return hit }
         }
@@ -366,7 +579,7 @@ final class DevOverlay: NSView {
         }
         let hideLabel = (mode <= 2 && hideHUD) || (editing && !sizeField.isHidden)
         readout.update(hideLabel ? "" : label, mode: mode, swatch: swatch, selection: selection, pointer: pointer, in: available)
-        if editing && !readout.isHidden && !tools.isHidden && readout.frame.intersects(tools.frame) {
+        if !readout.isHidden && tools.superview != nil && !tools.isHidden && readout.frame.intersects(tools.frame) {
             let above = tools.frame.minY-40
             let below = tools.frame.maxY+8
             let y = tools.frame.midY < selection.midY ? above : below
@@ -388,6 +601,7 @@ final class DevOverlay: NSView {
         window.makeFirstResponder(self)
         NotificationCenter.default.addObserver(self, selector: #selector(cancel), name: NSWindow.didResignKeyNotification, object: window)
         if mode == 2 {
+            installRulerMenu()
             let panel = DevRulerHUD()
             panel.owner = self
             hud = panel
@@ -459,6 +673,26 @@ final class DevOverlay: NSView {
     override func keyDown(with event: NSEvent) {
         if commit && event.keyCode != 53 { return }
         if (mode == 1 || mode == 2) && event.keyCode == 1 && event.modifierFlags.intersection([.command,.option,.control]).isEmpty { toggleSnap(); return }
+        if mode==2 {
+            if guideDrag != nil {
+                if event.keyCode==53 { finishGuide(nil,event:event) }
+                return
+            }
+            if event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
+                switch event.keyCode {
+                case 15: toggleRules();return
+                case 34: toggleFindings();return
+                case 37: rulerAction(2);return
+                case 5: rulerAction(4);return
+                case 8: rulerAction(5);return
+                case 32: rulerAction(ruler.rem ? 0 : 1);return
+                case 51,117:
+                    if measuringLine { setPath(Array(linkedPoints.dropLast()));return }
+                case 36 where ruler.connected: rulerAction(2);return
+                default: break
+                }
+            }
+        }
         if editing {
             if event.keyCode == 36 { confirmBox();return }
             if [51,117].contains(event.keyCode) { resetSelection(); return }
@@ -466,6 +700,10 @@ final class DevOverlay: NSView {
                 nudge(event)
                 return
             }
+        }
+        if mode==1 && !editing && anchor==nil && event.modifierFlags.intersection([.command,.option,.control]).isEmpty {
+            if event.keyCode==9 {bar?.capturePage(4);return}
+            if event.keyCode==3 {bar?.capturePage(5);return}
         }
         if mode == 1 && event.keyCode == 4 {
             hideHUD.toggle()
@@ -493,7 +731,7 @@ final class DevOverlay: NSView {
                 updateReadout()
                 bar?.rulerHint(hideHUD ? "H to show controls" : "Measure")
                 return
-            case 49: hideHUD = false;bar?.rulerHint("Click two points or drag a box");toggleDetails(); return
+            case 49: hideHUD = false;bar?.rulerHint(ruler.connected ? "Click to add points   ·   Delete to undo   ·   Return to finish" : "Click two points or drag a box");toggleDetails(); return
             case 7: toggleOutlines();return
             case 1 where event.modifierFlags.contains(.option): togglePin();return
             case 45: annotate();return
@@ -551,6 +789,17 @@ final class DevOverlay: NSView {
         return min(abs(v-a),abs(v-b)) > reach ? 0 : (abs(v-a)<abs(v-b) ? -1 : 1)
     }
     override func mouseMoved(with event: NSEvent) {
+        if mode==2 && !hideHUD {
+            let p=convert(event.locationInWindow,from:nil)
+            if onControls(p) || rulerMenu.frame.contains(p) {NSCursor.arrow.set();return}
+            if let i=ruler.guideHit(p), !event.modifierFlags.contains(.option) {
+                (ruler.guides[i].vertical ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).set()
+                return
+            }
+            if p.x<18 || p.y<18 {NSCursor.openHand.set();return}
+            if locked && linkedPoints.contains(where:{hypot($0.x-p.x,$0.y-p.y)<7}) {NSCursor.openHand.set();return}
+            NSCursor.crosshair.set()
+        }
         if editing {
             let p = convert(event.locationInWindow,from:nil)
             let near = selection.insetBy(dx:-7,dy:-7).contains(p)
@@ -583,6 +832,7 @@ final class DevOverlay: NSView {
         let p = convert(event.locationInWindow, from:nil)
         pressedPanel = onControls(p)
         guard !commit, !pressedPanel else { return }
+        if beginGuide(p,event:event) { pressedPanel=true;return }
         stopGlide()
         pointer = p
         freehand = !snapping || event.modifierFlags.contains(.option)
@@ -612,6 +862,22 @@ final class DevOverlay: NSView {
                 inspect()
                 return
             }
+            if locked, let line=segment {
+                if let index=linkedPoints.firstIndex(where:{hypot($0.x-p.x,$0.y-p.y)<7}) {
+                    vertex=index
+                    return
+                }
+                if ruler.connected || event.modifierFlags.contains(.shift) {
+                    ruler.trail.append(line.0)
+                    anchor=line.1
+                    dragEnd=p
+                    locked=false
+                    choosingEnd=true
+                    inspect()
+                    return
+                }
+            }
+            ruler.trail=[]
             ruler.tick(nil)
             segment = nil
             measuringLine = false
@@ -625,6 +891,8 @@ final class DevOverlay: NSView {
         }
     }
     override func mouseDragged(with event: NSEvent) {
+        if guideDrag != nil { updateGuide(convert(event.locationInWindow,from:nil),event:event); return }
+        if vertex != nil { moveVertex(convert(event.locationInWindow,from:nil));return }
         guard !pressedPanel else { return }
         if grip != nil {
             pointer = convert(event.locationInWindow,from:nil)
@@ -644,6 +912,14 @@ final class DevOverlay: NSView {
         inspect()
     }
     override func mouseUp(with event: NSEvent) {
+        if guideDrag != nil { finishGuide(convert(event.locationInWindow,from:nil),event:event); pressedPanel=false;return }
+        if vertex != nil {
+            // A quick release can arrive after the last coalesced drag event.
+            let end = convert(event.locationInWindow,from:nil)
+            if end != pointer { moveVertex(end) }
+            vertex=nil
+            return
+        }
         if pressedPanel { pressedPanel = false; return }
         guard mode <= 2, anchor != nil else { return }
         if let grip = grip {
@@ -674,7 +950,7 @@ final class DevOverlay: NSView {
         if mode == 2 { ruler.tick(nil,pin:true) }
         if choosingEnd {
             choosingEnd = false
-            bar?.rulerHint("Click two points or drag a box")
+            bar?.rulerHint(ruler.connected ? "Click to add points   ·   Delete to undo   ·   Return to finish" : "Click two points or drag a box")
         } else if dragEnd == nil {
             measuringLine = true
             choosingEnd = true
@@ -689,8 +965,10 @@ final class DevOverlay: NSView {
     private func measure(from start: CGPoint, to end: CGPoint, gap: CGFloat = -1) {
         selection = CGRect(x: min(start.x,end.x), y: min(start.y,end.y),
                            width: abs(end.x-start.x), height: abs(end.y-start.y))
+        lastGap=gap
         let dx = selection.width * cssScale, dy = selection.height * cssScale
         func px(_ number:CGFloat) -> String {
+            if mode==2 { return ruler.length(number) }
             let n = (number*10).rounded()/10
             return (n == n.rounded() ? String(Int(n)) : String(format:"%.1f",n)) + " px"
         }
@@ -699,15 +977,25 @@ final class DevOverlay: NSView {
         ruler.measurement = (measuringLine ? "Point to point" : "Rectangle", names, values)
         if measuringLine {
             segment = (start, end)
-            let distance = Int(hypot(dx, dy).rounded())
+            let distance = hypot(dx,dy)
             if distance == 0 && choosingEnd { label = "Start"; return }
-            let delta = "Δx \(Int(dx.rounded()))   Δy \(Int(dy.rounded()))"
-            let detail = gap >= 0 ? "Gap \(Int(gap.rounded())) px" : delta
-            label = "\(distance) px   ·   \(detail)"
+            if !ruler.trail.isEmpty {
+                let points=linkedPoints
+                let total=zip(points,points.dropFirst()).reduce(CGFloat.zero) { sum,pair in
+                    sum+hypot(pair.0.x-pair.1.x,pair.0.y-pair.1.y)*cssScale
+                }
+                ruler.measurement = ("Path · "+px(total),["Points","Segments","Length","Last leg","Δx","Δy"],
+                    [String(points.count),String(points.count-1),px(total),px(distance),px(dx),px(dy)])
+                label = px(distance)+"   ·   Total "+px(total)
+            } else {
+                let delta = "Δx "+ruler.number(dx)+"   Δy "+ruler.number(dy)
+                let detail = gap >= 0 ? "Gap "+px(gap) : delta
+                label = px(distance)+"   ·   "+detail
+            }
             return
         }
-        let size = px(dx).replacingOccurrences(of:" px",with:"")+" × "+px(dy)
-        label = mode == 1 ? size : size+"  ·  ↗ \(Int(hypot(dx,dy).rounded())) px"
+        let size = (mode==2 ? ruler.number(dx) : px(dx).replacingOccurrences(of:" px",with:""))+" × "+px(dy)
+        label = mode == 1 ? size : size+"  ·  ↗ "+px(hypot(dx,dy))
     }
 
     // CSS pixels per AppKit point. Width ratios include scrollbar gutters
@@ -764,6 +1052,11 @@ final class DevOverlay: NSView {
                 if(dy!==0 && Math.abs(x-midX)>limit) probe(midX,y+offset,2);
               }
             }
+            for(const [vertical,at] of [\(ruler.guides.map { "[\($0.vertical),\($0.at)]" }.joined(separator:","))]){
+              const d=at*k+(vertical ? ox-x : oy-y);
+              if(vertical && Math.abs(d)<=Math.abs(dx)) dx=d;
+              if(!vertical && Math.abs(d)<=Math.abs(dy)) dy=d;
+            }
             const sx=Math.abs(dx)<=limit,sy=Math.abs(dy)<=limit;
             return [(x-ox+(sx?dx:0))/k,(y-oy+(sy?dy:0))/k,sx?(x+dx): -1,sy?(y+dy): -1];
           }
@@ -783,6 +1076,7 @@ final class DevOverlay: NSView {
             if(group) return [k,...group.bounds,group.bounds[2]*k,group.bounds[3]*k,-1,15,...group.mask];
           }
           const u=snap(...a),v2=snap(...b);
+          if(\(!ruler.trail.isEmpty)){ u[0]=a[0]; u[1]=a[1]; }
           const snapped=[u.slice(),v2.slice()];
           const handles=[\(handle?.x ?? -2),\(handle?.y ?? -2)];
           for(let i=0;i<2;i++){
@@ -951,10 +1245,50 @@ final class DevOverlay: NSView {
             }
             if(document.querySelector(selector)!==el) selector='';
           }
-          let details = '', properties=[];
+          let details = '', properties=[], rules=[];
           if(\(mode == 2)){
             const style=getComputedStyle(el);
             properties=[style.display+' · '+style.position,style.fontSize+' / '+style.lineHeight,style.padding,style.margin,style.gap,style.animationName==='none' ? style.transitionDuration : style.animationName];
+            if(\(ruler.showRules && ruler.expanded)){
+              // Bounded, read-only CSSOM sampling. Skip unavailable cross-origin
+              // sheets and conditional groups whose applicability is unknown.
+              let budget=900;
+              const remember=(name,style)=>{
+                const props=[], shorthands=new Set();
+                // Read CSSOM shorthands first so a single declaration such
+                // as padding does not consume four lines of the inspector.
+                for(let i=0;i<Math.min(48,style.length) && props.length<14;i++){
+                  let key=style[i];
+                  const group=['background','padding','margin','border-radius','gap','font','transition','animation','flex']
+                    .find(g=>key.startsWith(g+'-')||(g==='gap'&&key.endsWith('-gap'))||
+                      (g==='border-radius'&&key.startsWith('border-')&&key.endsWith('-radius')));
+                  if(group && style.getPropertyValue(group)){
+                    if(shorthands.has(group))continue;
+                    shorthands.add(group);
+                    key=group;
+                  }
+                  const value=style.getPropertyValue(key);
+                  if(!value||key==='content'||value.toLowerCase().includes('url('))continue;
+                  props.push(key+': '+value.slice(0,96)+(style.getPropertyPriority(key)?' !important':''));
+                }
+                if(props.length)rules.unshift(name.slice(0,110)+' { '+props.join('; ')+' }');
+              };
+              function visit(list){
+                for(let i=0;i<list.length && --budget>=0;i++){
+                  const rule=list[i];
+                  if(rule instanceof CSSStyleRule && el.matches(rule.selectorText))remember(rule.selectorText,rule.style);
+                  if(rule instanceof CSSMediaRule && matchMedia(rule.conditionText).matches)visit(rule.cssRules);
+                  if(rule instanceof CSSSupportsRule && CSS.supports(rule.conditionText))visit(rule.cssRules);
+                }
+              }
+              const root=el.getRootNode();
+              for(const sheet of [...root.styleSheets,...(root.adoptedStyleSheets||[])].slice(0,60)){
+                if(budget<=0)break;
+                try{if(!sheet.disabled && (!sheet.media.length||matchMedia(sheet.media.mediaText).matches))visit(sheet.cssRules);}catch{}
+              }
+              if(el.style)remember('Inline',el.style);
+              rules=rules.slice(0,3);
+            }
             const id=el.localName+(el.id?'#'+CSS.escape(el.id):'');
             const n=v=>Math.round(10*v)/10;
             details=[id.slice(0,60)+'   '+n(r.width)+' × '+n(r.height)+' px   x '+n(r.left-ox)+'   y '+n(r.top-oy),
@@ -969,18 +1303,20 @@ final class DevOverlay: NSView {
             selector=style.fontFamily.split(',')[0].replace(/["']/g,'').slice(0,48)+'   '+style.fontSize+' / '+style.lineHeight+'   '+style.fontWeight;
           }
           \(DevShape.script)
-          return [k,r.left-ox,r.top-oy,r.width,r.height,scrollX+ox,scrollY+oy,devicePixelRatio,el.localName.slice(0,24),selector.slice(0,2049),details.slice(0,8193),properties.map(s=>s.slice(0,120)),radii(el),promoted];
+          return [k,r.left-ox,r.top-oy,r.width,r.height,scrollX+ox,scrollY+oy,devicePixelRatio,el.localName.slice(0,24),selector.slice(0,2049),details.slice(0,8193),properties.map(s=>s.slice(0,120)),radii(el),promoted,rules];
         })()
         """
         evaluate(script) { [weak self] data in
             guard let self, self.ready() else { return }
             guard self.anchor == nil, !self.cropping, !self.areaOnly else { return }
-            guard let data, data.count == 14, let dims = Array(data.prefix(8)) as? [Double],
+            guard let data, data.count == 15, let dims = Array(data.prefix(8)) as? [Double],
                   dims.allSatisfy({ $0.isFinite && abs($0) < 1e8 }), dims[0] > 0,
                   dims[3] > 0, dims[4] > 0, (0.01...100).contains(dims[7]),
                   let name = data[8] as? String else {
                 self.stopGlide()
                 self.selection = .null
+                self.ruler.position=""
+                self.ruler.rules=[]
                 self.ruler.summary = ""
                 self.ruler.measurement = nil
                 self.ruler.properties = []
@@ -1011,6 +1347,9 @@ final class DevOverlay: NSView {
                 self.ruler.measurement = nil
                 self.ruler.summary = data[10] as? String ?? ""
                 self.ruler.properties = data[11] as? [String] ?? []
+                self.ruler.rules = data[14] as? [String] ?? []
+                self.ruler.position="X "+self.ruler.number(dims[1])+"   Y "+self.ruler.length(dims[2])
+                self.ruler.elementSize=self.ruler.number(dims[3])+" × "+self.ruler.length(dims[4])
             }
             let full = self.mode == 1 && !self.bounds.contains(self.selection) ? "  ·  Full element" : ""
             func length(_ v:Double) -> String {
@@ -1020,6 +1359,10 @@ final class DevOverlay: NSView {
             let promoted = self.suggestedParent && self.depth == 0
             let card = promoted && (name == "article" || name == "li")
             let target = promoted ? (card ? "Card" : "Banner") : String(name.prefix(24))
+            if self.mode==2 {
+                self.label = target+"   "+self.ruler.number(dims[3])+" × "+self.ruler.length(dims[4])
+                return
+            }
             self.label = "\(target)   \(length(dims[3])) × \(length(dims[4])) px" + full + (promoted ? (card ? "   ↓ Original" : "   ↓ Text") : "")
             guard self.commit else { return }
             if self.copySelector {
@@ -1165,19 +1508,28 @@ final class DevOverlay: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         let box = painted.isNull ? selection : painted
-        if mode == 2 && !hideHUD { ruler.draw(bounds:bounds,selection:selection,scale:cssScale) }
+        let showRuler = mode==2 && !hideHUD
+        if showRuler { ruler.drawGrid(bounds:bounds,scale:cssScale) }
+        defer {
+            if showRuler {
+                ruler.draw(bounds:bounds,selection:selection,scale:cssScale)
+                ruler.drawGuides(in:bounds,scale:cssScale,moving:guideDrag)
+            }
+        }
         guard !selection.isNull else { return }
         if let (start,end) = segment {
             let line = NSBezierPath()
-            line.move(to: start)
-            line.line(to: end)
+            let points=ruler.trail+[start,end]
+            line.move(to: points[0])
+            for p in points.dropFirst() { line.line(to:p) }
+            line.lineJoinStyle = .round
             line.lineWidth = 3.5
             NSColor.white.withAlphaComponent(0.85).setStroke()
             line.stroke()
             line.lineWidth = 1.5
             NSColor.controlAccentColor.setStroke()
             line.stroke()
-            for point in [start,end] {
+            for point in points {
                 let dot = NSBezierPath(ovalIn: CGRect(x: point.x-4, y: point.y-4, width: 8, height: 8))
                 NSColor.controlAccentColor.setFill()
                 dot.fill()
@@ -1252,12 +1604,14 @@ final class DevOverlay: NSView {
 
     private func updateHUD(_ message:String? = nil) {
         guard let hud else { return }
+        rulerMenu.isHidden=hideHUD
         if hideHUD { hud.isHidden = true;return }
         let hint = editing ? "Drag to move or resize" : choosingEnd ? "Click the second point" : (locked ? "Click to start again" : "Click two points or drag a box")
         hud.update(ruler,hint:message ?? (reportFeedback?.isValid == true ? "Copied measurement" : hint),bounds:bounds,selection:selection,pointer:pointer)
     }
     func toggleDetails() {
         ruler.expanded.toggle()
+        if ruler.expanded && ruler.showRules && anchor==nil {inspect()}
         updateReadout()
         window?.makeFirstResponder(self)
     }
@@ -1274,9 +1628,20 @@ final class DevOverlay: NSView {
             lines.append(m.name + "   " + label)
             lines.append(zip(m.names,m.values).map { $0+" "+$1 }.joined(separator:"   "))
             if !ruler.summary.isEmpty { lines.append("Last inspected element\n"+ruler.summary) }
-        } else if !ruler.summary.isEmpty { lines.append(ruler.summary) }
+        } else if !ruler.summary.isEmpty {
+            if ruler.rem { lines.append(ruler.elementSize+"   "+ruler.position) }
+            lines.append(ruler.summary)
+        }
+        if !ruler.trail.isEmpty {
+            for (i,pt) in linkedPoints.enumerated() {
+                lines.append("Point "+String(i+1)+"   "+ruler.length(pt.x*cssScale)+", "+ruler.length(pt.y*cssScale))
+            }
+        }
+        for guide in ruler.guides { lines.append((guide.vertical ? "Guide X " : "Guide Y ")+ruler.length(guide.at*cssScale)) }
+        if ruler.measurement == nil && ruler.showRules && ruler.expanded { lines += ruler.rules }
         lines += [ruler.issues,ruler.note]
         lines += ruler.kept.map { "Pinned: "+$0.text }
+        if ruler.rem { lines.insert("1 rem = "+String(format:"%g",Double(ruler.rootSize))+" px",at:0) }
         let report = lines.filter{ !$0.isEmpty }.joined(separator:"\n")
         guard !report.isEmpty else { return }
         NSPasteboard.general.clearContents()
@@ -1289,10 +1654,10 @@ final class DevOverlay: NSView {
     }
     func togglePin() {
         guard !selection.isNull else { return }
-        if let i = ruler.kept.firstIndex(where: { $0.matches(selection,segment) }) { ruler.kept.remove(at:i) }
+        if let i = ruler.kept.firstIndex(where: { $0.matches(selection,segment,ruler.trail) }) { ruler.kept.remove(at:i) }
         else {
             if ruler.kept.count >= 24 { ruler.kept.removeFirst() }
-            ruler.kept.append(DevRuler.Pin(bounds:selection,text:label,line:segment))
+            ruler.kept.append(DevRuler.Pin(bounds:selection,text:label,line:segment,trail:ruler.trail))
         }
         ruler.tick(nil,pin:true)
         window?.makeFirstResponder(self)
@@ -1331,23 +1696,37 @@ final class DevOverlay: NSView {
         let script = """
         (() => {
             \(coordinates)
-            const nodes=document.getElementsByTagName('*'), rows=[];
+            const nodes=document.getElementsByTagName('*'), rows=[], flags=[];
             let clipped=0, missing=0;
             for(let i=0;i<Math.min(nodes.length,2500);i++){
                 const el=nodes[i],r=el.getBoundingClientRect();
                 if(!r.width||!r.height||r.right<ox||r.left>ox+v.width||r.bottom<oy||r.top>oy+v.height)continue;
-                if(el.localName==='img' && !el.hasAttribute('alt')) missing++;
-                if(el.clientWidth && el.scrollWidth>el.clientWidth+1 && ['hidden','clip'].includes(getComputedStyle(el).overflowX)) clipped++;
+                const image=el.localName==='img' && !el.hasAttribute('alt');
+                const style=getComputedStyle(el);
+                // Ignore intentional ellipses, carousels, line clamps and subpixel rounding.
+                const hidden=el.clientWidth && style.textOverflow!=='ellipsis' && style.webkitLineClamp==='none' &&
+                    [...el.childNodes].some(n=>n.nodeType===3 && n.textContent.trim()) &&
+                    ((el.scrollWidth-el.clientWidth>2 && ['hidden','clip'].includes(style.overflowX)) ||
+                     (el.clientHeight && el.scrollHeight-el.clientHeight>2 && ['hidden','clip'].includes(style.overflowY)));
+                if(image) missing++;
+                if(hidden) clipped++;
+                if(image || hidden) flags.push([(r.x-ox)/k,(r.y-oy)/k,r.width/k,r.height/k]);
                 if(\(outlines) && rows.length<600)rows.push([(r.x-ox)/k,(r.y-oy)/k,r.width/k,r.height/k]);
             }
-            return [clipped,missing,rows];
+            return [clipped,missing,rows,flags,parseFloat(getComputedStyle(document.documentElement).fontSize),k];
         })()
         """
         reportPage?.request("Runtime.evaluate",params:["expression":script,"returnByValue":true]) { [weak self] result in
             guard let self,self.window != nil,
-                  let data = (result?["result"] as? [String:Any])?["value"] as? [Any], data.count == 3,
+                  let data = (result?["result"] as? [String:Any])?["value"] as? [Any], data.count == 6,
                   let clip = data[0] as? Int, let alt = data[1] as? Int, let rects = data[2] as? [[Double]] else { return }
-            let overflow = clip == 1 ? "1 clipped element" : "\(clip) clipped elements"
+            if let root=data[4] as? Double, root.isFinite && root>=0.01 { self.ruler.rootSize=root }
+            if let k=data[5] as? Double, (0.01...100).contains(k) { self.cssScale=k }
+            self.ruler.flagged=(data[3] as? [[Double]] ?? []).compactMap { r in
+                guard r.count==4,r.allSatisfy({$0.isFinite && abs($0)<1e7}) else {return nil}
+                return CGRect(x:r[0],y:r[1],width:r[2],height:r[3])
+            }
+            let overflow = "Possible text clipping · "+String(clip)
             let missing = alt == 1 ? "1 image without alt text" : "\(alt) images without alt text"
             self.ruler.issues = [clip>0 ? overflow : "",alt>0 ? missing : ""].filter{ !$0.isEmpty }.joined(separator:"   ·   ")
             if outlines, self.ruler.outlining, request == self.outlineRequest {

@@ -34,7 +34,8 @@ private final class DevButton: NSButton {
         let correction:CGPoint
         switch current {
         case "xmark","ellipsis": correction = CGPoint(x:-0.5,y:0)
-        case "link","checkmark": correction = CGPoint(x:0.5,y:-0.5)
+        case "checkmark": correction = CGPoint(x:-0.5,y:-0.5)
+        case "link": correction = CGPoint(x:0.5,y:-0.5)
         case "doc.viewfinder": correction = CGPoint(x:0,y:-0.5)
         case "photo": correction = CGPoint(x:0.5,y:0)
         default: correction = .zero
@@ -48,7 +49,7 @@ private final class DevButton: NSButton {
         normal = symbol
         alternate = ["chevron.left.forwardslash.chevron.right":"xmark","link":"checkmark"][symbol] ?? symbol
         let optical: [String:CGFloat] = ["chevron.left.forwardslash.chevron.right":12.5,
-            "ruler":13.5,"ellipsis":15,"link":13.5,"doc.viewfinder":14.5]
+            "lock":11.5,"lock.open":11.5,"ruler":13.5,"ellipsis":15,"link":13.5,"doc.viewfinder":14.5]
         glyph.symbolConfiguration = .init(pointSize:optical[symbol] ?? 14,weight:.medium)
         glyph.wantsLayer = true
         glyph.imageScaling = .scaleProportionallyDown
@@ -146,7 +147,12 @@ final class DevBar: NSView, NSPopoverDelegate {
     private let compactURL = DevCompactURL()
     private var pageParent: NSView? { container?.superview?.superview?.superview }
     private var inset: CGFloat = 0
-    private let url = DevButton(), code = DevButton()
+    private let url = DevButton(), code = DevButton(), connection = DevButton()
+    private var receipt:DevCaptureResult?
+    private func clearReceipt() {
+        receipt?.removeFromSuperview()
+        receipt=nil
+    }
     private var instructions = ""
     private let info = NSTextField(labelWithString: "")
     private var buttons: [DevButton] = []
@@ -193,6 +199,9 @@ final class DevBar: NSView, NSPopoverDelegate {
         separator.boxType = .separator
         addSubview(separator)
         add(url, "Edit URL", nil, #selector(edit))
+        let https = site.address.lowercased().hasPrefix("https:")
+        add(connection,https ? "HTTPS connection details" : "HTTP connection details",
+            https ? "lock" : "lock.open",#selector(showConnection))
         url.alignment = .center
         url.lineBreakMode = .byTruncatingMiddle
         url.toolTip = site.address
@@ -280,6 +289,7 @@ final class DevBar: NSView, NSPopoverDelegate {
             syncToolbar()
         }
         if let overlay, overlay.frame.size != viewport.size { stop() }
+        receipt?.position(in:viewport)
         notice?.position(in:viewport,compact:toolbar == nil)
         if overlay == nil { dimensions() }
         return CGRect(x: rect.minX, y: rect.minY + inset, width: rect.width, height: rect.height - inset)
@@ -302,21 +312,17 @@ final class DevBar: NSView, NSPopoverDelegate {
             NSColor.separatorColor.withAlphaComponent(0.10).setFill()
             CGRect(x: 0, y: bounds.maxY-0.5, width: bounds.width, height: 0.5).fill()
         }
-        // Fade the pattern beneath the address and at the native control groups.
-        guard bounds.width > 0 else { return }
+        // A single pitch continues behind the address and both tool groups.
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let dx = bounds.height * 0.62
-        for x in stride(from: -dx, to: bounds.width, by: 10) {
-            let t = (x + dx/2) / bounds.width
-            let fade = toolbar == nil ? 1 : max(0, min(1, min(t,1-t)*10))
-            let strength = (0.14 + 0.86 * pow(cos(t * .pi), 2)) * fade
-            site.accent.withAlphaComponent(strength * (dark ? 0.083 : 0.058)).setStroke()
-            let path = NSBezierPath()
-            path.lineWidth = 3
-            path.move(to: CGPoint(x: x, y: bounds.maxY))
-            path.line(to: CGPoint(x: x + dx, y: 0))
-            path.stroke()
+        let stripes=NSBezierPath()
+        let dx=bounds.height
+        for x in stride(from:-dx,to:bounds.width,by:16) {
+            stripes.move(to:CGPoint(x:x,y:bounds.maxY))
+            stripes.line(to:CGPoint(x:x+dx,y:0))
         }
+        stripes.lineWidth=5.5
+        site.accent.withAlphaComponent(dark ? 0.085 : 0.052).setStroke()
+        stripes.stroke()
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden else { return nil }
@@ -363,7 +369,8 @@ final class DevBar: NSView, NSPopoverDelegate {
             right -= slot
             b.frame = CGRect(x:right+1,y:inset,width:slot-2,height:side)
         }
-        if let overlay {
+        if let overlay, overlay.mode != 1 {
+            connection.isHidden=true
             url.isHidden = true
             let span = max(0,right-left-20)
             let font = NSFont.systemFont(ofSize:12,weight:.medium)
@@ -400,10 +407,13 @@ final class DevBar: NSView, NSPopoverDelegate {
             left += space + 9
         }
         let available = max(0, right-left-8)
-        let size = min(available, ceil(url.attributedTitle.size().width) + 27)
+        let leading:CGFloat = available >= 142 ? 26 : 0
+        let size = min(available, ceil(url.attributedTitle.size().width) + 18 + leading)
         let center = compact ? bounds.midX : (toolbar?.press?.frame.midX ?? bounds.midX) - frame.minX
         let x = max(left+4, min(center-size/2, right-size-4))
-        url.frame = CGRect(x:x.rounded(),y:inset,width:size,height:side)
+        connection.isHidden = leading == 0
+        connection.frame = CGRect(x:x.rounded(),y:inset,width:side,height:side)
+        url.frame = CGRect(x:x.rounded()+leading,y:inset,width:size-leading,height:side)
         url.isHidden = size < 72
     }
     func rulerHint(_ hint: String) {
@@ -412,7 +422,7 @@ final class DevBar: NSView, NSPopoverDelegate {
     }
     private func showTool(_ index: Int?) {
         let close = index != nil
-        if close != code.selectedTool { DevMotion.appear(close ? info : url) }
+        if close != code.selectedTool && index != 1 && !url.isHidden && close { DevMotion.appear(info) }
         let hint = close ? "Exit Tool (Esc)" : "Developer Tools"
         code.toolTip = hint
         code.setAccessibilityLabel(hint)
@@ -438,6 +448,7 @@ final class DevBar: NSView, NSPopoverDelegate {
         return tab.site == site && tab.container === container
     }
     func stop() {
+        clearReceipt()
         toast?.invalidate()
         url.alphaValue = 1
         overlay?.dismiss()
@@ -478,6 +489,17 @@ final class DevBar: NSView, NSPopoverDelegate {
     private func perform(_ name: String, in menu: String = "View") {
         stop()
         if !DevMode.run(menu, name, in: window) { tell("Unavailable") }
+    }
+    @objc private func showConnection() {
+        guard shouldOpen(connection) else {return}
+        stop()
+        let pop=NSPopover()
+        pop.contentViewController=NSHostingController(rootView:DevConnection(site:site,container:container) { [weak self,weak pop] certificates in
+            guard let self,self.valid,let window=self.window else {return}
+            pop?.close()
+            DevConnection.show(certificates,in:window)
+        })
+        present(pop,from:connection)
     }
     @objc private func edit() {
         guard valid else { return }
@@ -637,16 +659,40 @@ final class DevBar: NSView, NSPopoverDelegate {
             return
         }
         let originalFrame = portraitMode ? background : nil
-        DevStudio.present(png: png, style: originalFrame, window: window, scaled: scaled) { [weak self] in
-            guard let self, self.valid else { return }
-            self.stop()
-            self.quickCopy = false
-            self.portraitMode = originalFrame != nil
-            if let originalFrame { self.background = originalFrame }
-            self.launch(mode)
+        let edit = { [weak self] in
+            guard let self,self.valid else {return}
+            DevStudio.present(png:png,style:originalFrame,window:self.window,scaled:scaled) { [weak self] in
+                guard let self,self.valid else {return}
+                self.stop()
+                self.quickCopy=false
+                self.portraitMode=originalFrame != nil
+                if let originalFrame { self.background=originalFrame }
+                self.launch(mode)
+            }
         }
+        guard let parent=pageParent,viewport.width>=224 else {edit();return}
+        let output:Data
+        var reduced=scaled
+        if let originalFrame {
+            guard let drawing=DevDrawing(data:png,style:originalFrame),let framed=drawing.png() else {edit();return}
+            output=framed
+            reduced = reduced || drawing.exportScale<1
+        } else {output=png}
+        guard let result=DevCaptureResult(png:output,scaled:reduced,edit:edit,dismiss:{ [weak self] in self?.clearReceipt() }) else {
+            edit()
+            return
+        }
+        receipt=result
+        parent.addSubview(result)
+        result.position(in:viewport)
+        DevMotion.appear(result)
+    }
+    func capturePage(_ tag:Int) {
+        guard valid,overlay?.mode==1,tag==4 || tag==5 else {return}
+        launch(tag)
     }
     private func launch(_ tag: Int) {
+        clearReceipt()
         guard overlay?.mode != tag else { stop();return }
         overlay?.dismiss()
         overlay = nil
@@ -724,7 +770,7 @@ private struct DevPalette: View {
                 }
             }.toggleStyle(.switch).controlSize(.small)
                 .padding(.horizontal,11).frame(height:34)
-                .help("Send screenshots straight to the clipboard. Portrait always opens the editor.")
+                .help("Send screenshots straight to the clipboard. Portrait keeps the preview so you can adjust the frame.")
                 .onChange(of:quick) { RTDefaults().set(quick,forKey:"devQuickCopy") }
             rule
             row(11,"power","Turn off for this page")

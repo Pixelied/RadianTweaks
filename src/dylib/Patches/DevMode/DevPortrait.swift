@@ -25,6 +25,7 @@ struct DevBackdrop {
     var inset = 0.075
     var radius = 16.0
     var shadow = 0.32
+    var watermark = false
 
     @ViewBuilder var paint: some View {
         switch kind {
@@ -397,6 +398,20 @@ struct DevBackdropControls: View {
     }
 }
 
+struct DevWatermark: View {
+    let inset:CGFloat
+    var body:some View {
+        GeometryReader { area in
+            let height=min(inset*0.60,min(area.size.width*0.15,area.size.height*0.064))
+            Text("Radian").font(.system(size:height,weight:.semibold,design:.rounded))
+                .foregroundStyle(.white).lineLimit(1)
+                .shadow(color:.black.opacity(0.7),radius:height*0.18,y:height*0.06)
+                .padding(.trailing,max(inset,height)).padding(.bottom,max(0,(inset-height*1.2)/2))
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
+        }.allowsHitTesting(false)
+    }
+}
+
 struct DevPortrait: View {
     let page: RTDevPage
     let viewport: CGSize
@@ -427,6 +442,7 @@ struct DevPortrait: View {
                             .shadow(color:.black.opacity(style.shadow),radius:inset*k*0.42,y:inset*k*0.16)
                             .padding(inset*k)
                             .background(style.paint).clipped()
+                            .overlay { if style.watermark { DevWatermark(inset:inset*k) } }
                             .clipShape(RoundedRectangle(cornerRadius:8))
                             .shadow(color:.black.opacity(0.12),radius:5,y:2)
                             .position(x:g.size.width/2,y:g.size.height/2)
@@ -439,9 +455,15 @@ struct DevPortrait: View {
                 .background(Color(nsColor:.labelColor).opacity(0.065),in:RoundedRectangle(cornerRadius:6))
                 .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(Color(nsColor:.labelColor).opacity(0.075),lineWidth:0.5))
             DevBackdropControls(style: $style)
-            Button { capture(style) } label: {
-                Label("Select area or element", systemImage:"camera").frame(maxWidth:.infinity)
-            }.controlSize(.large).buttonStyle(.glassProminent).keyboardShortcut(.defaultAction)
+            HStack(spacing:8) {
+                Toggle(isOn:$style.watermark) {
+                    Image(systemName:"signature").frame(width:18)
+                }.toggleStyle(.button).controlSize(.large)
+                    .help("Radian watermark").accessibilityLabel("Radian watermark")
+                Button { capture(style) } label: {
+                    Label("Select Area or Element",systemImage:"camera").frame(maxWidth:.infinity)
+                }.controlSize(.large).buttonStyle(.glassProminent).keyboardShortcut(.defaultAction)
+            }
         }.padding(14).frame(width: 308).background(Color(nsColor:.windowBackgroundColor).opacity(0.67))
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: style.kind)
             .onAppear {
