@@ -101,10 +101,6 @@ struct DevTone: Equatable {
         return String(format:"#%02X%02X%02X", Int((rgb.redComponent*255).rounded()),
                       Int((rgb.greenComponent*255).rounded()), Int((rgb.blueComponent*255).rounded()))
     }
-    var light: Bool {
-        let rgb = NSColor(color).usingColorSpace(.sRGB) ?? .black
-        return 0.213 * rgb.redComponent + 0.715 * rgb.greenComponent + 0.072 * rgb.blueComponent > 0.57
-    }
     func replacingHex(_ text: String) -> Self? {
         var input = text.trimmingCharacters(in:.whitespacesAndNewlines)
         if input.first == "#" { input.removeFirst() }
@@ -265,20 +261,12 @@ private struct DevStop: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var swatch: some View {
-        let ink: Color = tone.light ? Color.black.opacity(0.72) : Color.white.opacity(0.94)
-        let ring = Color(nsColor:.labelColor).opacity(active ? 0.50 : hovering ? 0.23 : 0)
+        let ring = active ? Color.blue : Color.primary.opacity(hovering ? 0.23 : 0)
         return RoundedRectangle(cornerRadius:6).fill(tone.color)
             .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(Color.primary.opacity(0.15),lineWidth:0.5))
             .frame(width:18,height:18)
-            .overlay {
-                if active {
-                    Image(systemName:"slider.horizontal.3")
-                        .font(.system(size:10,weight:.semibold))
-                        .foregroundStyle(ink)
-                }
-            }
             .padding(3)
-            .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(ring,lineWidth:1))
+            .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(ring,lineWidth:1.5))
             .frame(width:25,height:26).contentShape(Rectangle())
     }
 
